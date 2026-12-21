@@ -395,6 +395,7 @@ wss.on('connection', (ws, req) => {
       // The database state as of this connect, so a client that joins while
       // Dragonfly is down does not have to wait for the next probe to find out.
       db: { up: dbUp, checkedAt: dbCheckedAt },
+      stormCount: stormSummary.count,
     }));
   });
 
@@ -1694,6 +1695,29 @@ setInterval(async () => {
   }
   broadcastDbState();
 }, cfg.dbProbeMs).unref();
+
+// ----------------------------------------------------------------- storm summary
+//
+// Push the Event Storm breach count to every client so the tab's badge updates
+// without selecting the tab. A storm is reported by the ingress into Valkey
+// (`storm:rec:*`), not through the gateway, so a periodic read is the only way the
+// board learns about it. Only sent when the count (or newest breach time) changes.
+let stormSummary = { count: 0, latest: 0 };
+setInterval(async () => {
+  let events;
+  try {
+    events = await reader.readStormEvents();
+  } catch {
+    return;
+  }
+  const latest = events.reduce((m, e) => Math.max(m, e.lastBreachAt || 0), 0);
+  if (events.length === stormSummary.count && latest === stormSummary.latest) return;
+  stormSummary = { count: events.length, latest };
+  const frame = JSON.stringify({ op: 'stormSummary', count: events.length, latest });
+  for (const ws of wss.clients) {
+    if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+  }
+}, cfg.stormProbeMs).unref();
 
 /** Fan out the current database state to every connected client. */
 function broadcastDbState() {

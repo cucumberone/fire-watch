@@ -58,6 +58,10 @@ export function loadConfig() {
     // reads are failing. 10s is frequent enough to notice an incident and cheap
     // enough to ignore — one PING per pod per interval, not per client.
     dbProbeMs: int('FW_DB_PROBE_MS', 10000),
+    // How often the gateway re-reads the Event Storm breach records to push the
+    // tab badge when it changes. A storm is recorded by the ingress directly in
+    // Valkey, so the gateway has to poll.
+    stormProbeMs: int('FW_STORM_PROBE_MS', 3000),
     // Consecutive failed probes before the database is reported as down.
     //
     // One failed PING is not proof of an outage: a demoted master, a Sentinel

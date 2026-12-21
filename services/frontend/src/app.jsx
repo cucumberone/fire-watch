@@ -824,6 +824,10 @@ function useSocket(config) {
   const [storm, setStorm] = useState({
     events: [], loading: false, error: null, loadedAt: null,
   });
+  // The Event Storm count pushed by the gateway while the tab is not selected, so
+  // the tab badge updates without opening the tab. The full list replaces it when
+  // the tab is loaded (and the summary broadcast keeps it in step afterwards).
+  const [stormCount, setStormCount] = useState(null);
 
   const [history, setHistory] = useState({
     events: [], loading: false, error: null, truncated: false,
@@ -1229,13 +1233,19 @@ function useSocket(config) {
       }));
       return;
     }
+    if (frame.op === 'stormSummary') {
+      if (Number.isFinite(frame.count)) setStormCount(frame.count);
+      return;
+    }
     if (frame.op === 'stormDismissed') {
       // A dismissed breach (from this client or another pod's broadcast): drop it
       // from the list immediately.
       const hashes = new Set(Array.isArray(frame.hashes) ? frame.hashes : [frame.hash]);
       setStorm((prev) => {
         if (!prev.events.some((e) => hashes.has(e.hash))) return prev;
-        return { ...prev, events: prev.events.filter((e) => !hashes.has(e.hash)) };
+        const events = prev.events.filter((e) => !hashes.has(e.hash));
+        setStormCount(events.length);
+        return { ...prev, events };
       });
       return;
     }
@@ -1249,6 +1259,7 @@ function useSocket(config) {
         error: null,
         loadedAt: Date.now(),
       });
+      setStormCount(rows.length);
       return;
     }
     if (frame.op === 'columns') {
@@ -1352,6 +1363,7 @@ function useSocket(config) {
       // The initial database state, so a client joining mid-outage does not have to
       // wait for the next probe tick to find out.
       if (frame.db && typeof frame.db.up === 'boolean') setDbUp(frame.db.up);
+      if (Number.isFinite(frame.stormCount)) setStormCount(frame.stormCount);
       return;
     }
     if (frame.op === 'journal') {
@@ -1910,7 +1922,7 @@ function useSocket(config) {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, loadStormEvents, dismissStormEvents,
+    storm, stormCount, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3303,7 +3315,7 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, loadStormEvents, dismissStormEvents,
+    storm, stormCount, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3775,7 +3787,7 @@ function App() {
                 allEvents: allEvents.total === null
                   ? allEvents.events.length
                   : allEvents.total + (allEvents.windowAdded ?? 0),
-                storm: storm.events.length,
+                storm: stormCount === null ? storm.events.length : stormCount,
               });
               return (
                 <Tab

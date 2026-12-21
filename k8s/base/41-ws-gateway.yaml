@@ -67,6 +67,9 @@ spec:
             # failures is ~30s: long enough that a demoted master or a blip does not
             # flicker the UI.
             - { name: FW_DB_PROBE_MS,     value: "10000" }
+            # How often the gateway re-reads Event Storm breach records so the
+            # Event Storm tab badge updates without selecting the tab.
+            - { name: FW_STORM_PROBE_MS,  value: "3000" }
             - { name: FW_DB_FAIL_THRESHOLD, value: "3" }
 
             # Operator journal: cap on notes kept per incident, and retention.

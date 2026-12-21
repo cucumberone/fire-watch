@@ -4,7 +4,7 @@
  * Produces:
  *   dist/index.html      shell (no-store, so a deploy is picked up immediately)
  *   dist/app.[hash].js   the bundle (immutable cache)
- *   dist/app.css
+ *   dist/app.[hash].css
  *
  * config.json is NOT built here: it is mounted from a ConfigMap at runtime so
  * one image works in every environment (docs/frontend.md §3).
@@ -632,10 +632,18 @@ async function main() {
   const hash = createHash('sha256').update(js).digest('hex').slice(0, 12);
   await writeFile(`dist/app.${hash}.js`, js);
   await rm('dist/app.js');
-  await writeFile('dist/app.css', css.trim() + '\n');
+  // Fingerprint the stylesheet too. It was served as `/app.css` with
+  // `Cache-Control: immutable` under the old nginx rule, so a CSS change never
+  // reached a browser that had already loaded it. A hashed name makes the
+  // immutable cache safe.
+  const cssText = css.trim() + '\n';
+  const cssHash = createHash('sha256').update(cssText).digest('hex').slice(0, 12);
+  await writeFile(`dist/app.${cssHash}.css`, cssText);
   await writeFile(
     'dist/index.html',
-    html.replace('/app.js', `/app.${hash}.js`),
+    html
+      .replace('/app.js', `/app.${hash}.js`)
+      .replace('/app.css', `/app.${cssHash}.css`),
   );
 
   if (Object.keys(result.metafile?.outputs || {}).length === 0) {

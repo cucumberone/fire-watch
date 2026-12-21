@@ -29,6 +29,7 @@ import { ValkeyClient } from './valkey.js';
 import { StreamWriter } from './stream.js';
 import { normaliseBatch, streamFields, BadRequest } from './normalise.js';
 import { SchemaSource, INPUT_SCHEMA_KEY, SCHEMA_PATH } from './schema.js';
+import { checkStorm } from './storm.js';
 
 const cfg = loadConfig();
 const log = createLogger(cfg.logLevel);
@@ -42,6 +43,7 @@ let requests = 0;
 let accepted = 0;
 let rejected = 0;
 let unavailable = 0;
+let shed = 0;
 
 function json(res, status, body) {
   const payload = JSON.stringify(body);
@@ -107,6 +109,7 @@ const server = http.createServer(async (req, res) => {
       `# TYPE fw_ingress_accepted_total counter\nfw_ingress_accepted_total ${accepted}\n` +
       `# TYPE fw_ingress_rejected_total counter\nfw_ingress_rejected_total ${rejected}\n` +
       `# TYPE fw_ingress_unavailable_total counter\nfw_ingress_unavailable_total ${unavailable}\n` +
+      `# TYPE fw_ingress_shed_total counter\nfw_ingress_shed_total ${shed}\n` +
       `# TYPE fw_ingress_ready gauge\nfw_ingress_ready ${valkeyUp ? 1 : 0}\n`,
     );
     return;
@@ -169,6 +172,22 @@ const server = http.createServer(async (req, res) => {
     json(res, status, { error: 'invalid_event', message: err.message });
     return;
   }
+  // ---- per-event-key storm protection, before anything reaches the stream.
+  // A rejected event never becomes a stream entry, a fold, a history row or a
+  // broadcast, so the protection is at the only point that can keep the storm out
+  // of the whole pipeline. 429 is retryable, like 503: nginx retries.
+  const storm = await checkStorm(events, cfg, valkey, log);
+  if (!storm.allowed) {
+    shed += 1;
+    res.setHeader('retry-after', String(storm.retryAfterSec));
+    json(res, 429, {
+      error: 'storm_shed',
+      eventKey: storm.eventKey,
+      message: `event key ${storm.eventKey} exceeds ${cfg.stormMaxPerWindow} events per ${cfg.stormWindowMs} ms`,
+    });
+    return;
+  }
+
   // ---- append, and only then answer
   const correlationId = req.headers['x-request-id'] || undefined;
   try {

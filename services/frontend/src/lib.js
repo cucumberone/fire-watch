@@ -150,11 +150,11 @@ export const COLUMN_DEFAULTS = [
  * services/ws-gateway/src/severityColors.js and the CSS tokens in build.js.
  */
 export const SEVERITY_COLOR_DEFAULTS = [
-  { key: 'FATAL', label: 'Fatal', color: '#000000' },
-  { key: 'CRITICAL', label: 'Critical', color: '#dc2626' },
-  { key: 'WARNING', label: 'Warning', color: '#f59e0b' },
-  { key: 'HARMLESS', label: 'Harmless', color: '#16a34a' },
-  { key: 'CLOSE', label: 'Close', color: '#15803d' },
+  { key: 'FATAL', label: 'Fatal', color: '#000000', producers: [] },
+  { key: 'CRITICAL', label: 'Critical', color: '#dc2626', producers: ['CRITICAL', 'MAJOR'] },
+  { key: 'WARNING', label: 'Warning', color: '#f59e0b', producers: ['WARNING', 'MINOR', 'INDETERMINATE'] },
+  { key: 'HARMLESS', label: 'Harmless', color: '#16a34a', producers: ['INFORMATION'] },
+  { key: 'CLOSE', label: 'Close', color: '#15803d', producers: ['CLEAR', 'HARMLESS'] },
 ];
 export const SEVERITY_COLOR_KEYS = SEVERITY_COLOR_DEFAULTS.map((c) => c.key);
 

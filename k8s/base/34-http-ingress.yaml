@@ -67,6 +67,12 @@ spec:
             # before answering 503.
             - { name: FW_CONFIRM_TIMEOUT_MS, value: "10000" }
 
+            # Per EVT_EventKey storm protection: at most 100 events of one key per
+            # second across all ingress replicas (shared counter in Valkey).
+            - { name: FW_STORM_ENABLED, value: "true" }
+            - { name: FW_STORM_MAX_PER_WINDOW, value: "100" }
+            - { name: FW_STORM_WINDOW_MS, value: "1000" }
+
             # Shared secret the external nginx must send as X-Ingest-Token.
             - name: FW_INGEST_TOKEN
               valueFrom:

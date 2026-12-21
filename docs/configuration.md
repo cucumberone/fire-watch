@@ -332,7 +332,10 @@ not be an ingest key still cannot be stored as a column name.
 ## 11. Severity colours
 
 The third configuration page. Maps each internal severity (`FATAL`, `CRITICAL`,
-`WARNING`, `HARMLESS`, `CLOSE`) onto the colour its badge and row use.
+`WARNING`, `HARMLESS`, `CLOSE`) onto the colour its badge and row use. Producer
+values from `EVT_Severity` are mapped onto those five by the ingress; `MAJOR` shares
+the Critical colour and `CLEAR` shares the Close colour (the page lists which
+producer values each row covers).
 
 | | |
 |---|---|

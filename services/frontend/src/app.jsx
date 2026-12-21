@@ -2881,6 +2881,7 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
           <thead>
             <tr>
               <th>Severity</th>
+              <th>Producer values</th>
               <th>Colour</th>
               <th>Preview</th>
             </tr>
@@ -2893,6 +2894,7 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
               return (
                 <tr key={c.key}>
                   <td className="mono">{c.label}</td>
+                  <td className="mono dim">{c.producers.length ? c.producers.join(', ') : '—'}</td>
                   <td>
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                       <input

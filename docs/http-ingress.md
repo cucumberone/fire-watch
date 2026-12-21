@@ -77,6 +77,27 @@ The Service is `NodePort` with a **fixed** port so the external nginx config is 
 
 **Empty `FW_INGEST_TOKEN` disables the check.** That must never be used in production: an unauthenticated ingest endpoint inside a shared namespace means anything that can reach the Service can inject events.
 
+### 5.1 Storm protection per `EVT_EventKey`
+
+A single event key firing far above its normal rate is shed at the ingress, before
+anything reaches the stream:
+
+```text
+storm:<EVT_EventKey>   Valkey fixed-window counter
+INCRBY storm:<key> <count in this request>; PEXPIRE on the first write
+```
+
+- One Lua call per distinct `EVT_EventKey` in a request, so all three ingress
+  replicas share one budget through the master.
+- Over `FW_STORM_MAX_PER_WINDOW` within `FW_STORM_WINDOW_MS` → **429 `storm_shed`**
+  with `Retry-After` (retryable, like 503). The shed request never becomes a
+  stream entry, fold, history row or broadcast.
+- **Fails open**: if the counter check itself cannot reach Valkey, events are
+  allowed; the append that follows answers 503 if Valkey is really down.
+- `fw_ingress_shed_total` is exported on `/metrics`; each shed logs `storm shed`.
+- `EVT_EventKey` is unique across devices by contract, so the key needs no device
+  component. Disable with `FW_STORM_ENABLED=false`.
+
 ## 6. Finding the master, readiness
 
 The ingress uses the same Sentinel client as the worker ([`services/http-ingress/src/valkey.js`](../services/http-ingress/src/valkey.js)): it asks the Sentinels in `SENTINELS` for the master of `VALKEY_MASTER_NAME`, verifies `ROLE` is `master`, and re-resolves on `READONLY` / connection loss. It never targets a pod IP.
@@ -97,6 +118,9 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_MAX_BODY_BYTES` | `2097152` | request size cap |
 | `FW_MAX_BATCH` | `500` | events per request |
 | `FW_CONFIRM_TIMEOUT_MS` | `10000` | `WAIT` timeout before answering 503 |
+| `FW_STORM_ENABLED` | `true` | per-event-key storm protection |
+| `FW_STORM_MAX_PER_WINDOW` | `100` | events of one `EVT_EventKey` allowed per window |
+| `FW_STORM_WINDOW_MS` | `1000` | storm window length |
 | `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
 | `SENTINELS` | — | `host:port` list of the Sentinels |

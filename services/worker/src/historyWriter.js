@@ -127,6 +127,11 @@ async function consumeLoop() {
       if (!consumer.isReady()) await consumer.ensureGroup();
       await db.ensureSchema();
       ready = true;
+      // Readiness is also the health of the PostgreSQL connection. A writer
+      // that has never seen a row must still report ready once the schema is
+      // reachable, otherwise an idle history stream leaves the pod NotReady
+      // forever (and blocks every worker rollout that carries this sidecar).
+      lastWriteOk = true;
       const now = Date.now();
       let entries;
       let fromPending = false;

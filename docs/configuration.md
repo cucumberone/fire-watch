@@ -1,12 +1,13 @@
 # Configuration
 
-The three configuration pages, reached from the left navigation rail:
+The four configuration pages, reached from the left navigation rail:
 
 1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
    shown in the GUI.
 2. **Ingest schema** — which `EVT_*` keys are accepted and which keys mint the
    record identity.
 3. **Severity colours** — the shared badge/row palette.
+4. **Event retention** — the shared TTL for event-record keys, entered in days.
 
 **Visibility is NOT here.** Which columns an operator sees is a per-browser setting,
 chosen from the **column picker** in the header (§10.1) and stored in
@@ -387,3 +388,44 @@ severity is not emitted, so an untouched install keeps the light/dark CSS exactl
 as before. The row tint is derived by blending the chosen
 colour over the theme background, and the text colour is picked by luminance, so
 badge, row tint and the coloured left bar cannot disagree.
+
+## 12. Event retention
+
+The fourth Configuration page sets how many days event hashes are retained. The
+default is **7 days**, matching the baseline capacity model in [sizing.md](sizing.md).
+The setting is global and persisted in Valkey:
+
+| | |
+|---|---|
+| Key | `config:event-ttl`, hash field `days` |
+| Lifetime | no TTL |
+| Who writes | the gateway (`op: setEventTtl`) |
+| Who reads | workers, polling every 5 seconds; the gateway and frontend |
+| Default | 7 days |
+
+Workers use the stored value for the event hash `PEXPIRE` and for pruning the
+timeline indexes. Existing event keys keep the expiry they already have until the
+key receives its next event write; saving a new value does not scan or immediately
+expire/extend existing keys. The new index-pruning cutoff takes effect as workers
+observe the setting.
+
+The field accepts a positive whole number of days. The form keeps edits local until
+**Save for everyone**. A successful save is broadcast on `fw:ch:alerts`, while workers
+pick it up on their next poll without a rollout.
+
+```json
+{"op":"eventTtl"}
+{"op":"eventTtl","days":7}
+
+{"op":"setEventTtl","days":14,"by":"gunnar"}
+{"op":"eventTtl","days":14}
+```
+
+If a worker cannot read the setting, it keeps its current value and retries. When
+there is no stored value, it uses `FW_EVENT_TTL` (604800 seconds by default).
+Increasing retention increases the required Valkey working set approximately in
+proportion to the retention window; the manifests are sized for the 7-day baseline.
+
+If the gateway cannot read the setting, it returns `event_ttl_read_failed` rather
+than presenting a default as if it were the stored value. A failed save returns
+`event_ttl_failed`; the form keeps its draft for retry.

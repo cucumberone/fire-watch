@@ -108,16 +108,17 @@ Rules:
 
 | Key / channel | Type | Purpose | TTL |
 |---|---|---|---|
-| `event:<32 hex>` | hash | ONE record per CONDITION: payload fields, `state`, `severity`, `count`, `firstSeen`, `lastSeen`, `lastId` (stream entry id), `eventId` (producer id), ack and closure fields, `watermark` | `FW_EVENT_TTL` = 604800 s (7 days, see [sizing.md](sizing.md) §1) |
+| `event:<32 hex>` | hash | ONE record per CONDITION: payload fields, `state`, `severity`, `count`, `firstSeen`, `lastSeen`, `lastId` (stream entry id), `eventId` (producer id), ack and closure fields, `watermark` | `config:event-ttl` in days; default 7 days (see [configuration.md](configuration.md) §12) |
 | `idx:event:all` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Global timeline. Backs All events, which cannot be answered from `idx:source:*` without a SCAN | pruned by the worker ([workers.md](workers.md) §4) |
 | `idx:event:open` | sorted set, score = last activity ms | The open set, so a client can be given a snapshot without `SCAN event:*` ([websocket-server.md](websocket-server.md) §3.1) | members removed by the fold on retirement |
-| `idx:event:closed` | sorted set, score = `closedAt` ms | The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two | 7d, via the worker's index prune |
-| `idx:source:{device}` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Per-device timeline for the filtered tail | pruned to the same 7-day window |
+| `idx:event:closed` | sorted set, score = `closedAt` ms | The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two | event retention, via the worker's index prune |
+| `idx:source:{device}` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Per-device timeline for the filtered tail | pruned to the event-retention window |
 | `journal:<32 hex>` | list | Operator notes, append-only | 7d, refreshed on append |
 | `hist:<deliveryId>` + `idx:history` | hash + zset | Per-delivery audit trail | 3d (`FW_HISTORY_TTL`) |
 | `config:columns` | hash | Data-to-columns overrides (labels, asColumn) | none |
 | `input-schema` | hash | Live ingest contract (`schema`, `identifierKeys`) | none |
 | `config:severity-colors` | hash | Severity palette (badge/row colours) | none |
+| `config:event-ttl` | hash | Global event-record TTL in days | none |
 | `storm:<hash>` | string | Per-(device, eventKey) fixed-window counter | `FW_STORM_WINDOW_MS` |
 | `storm:rec:<hash>` | hash | Event Storm breach record | `FW_STORM_RECORD_TTL_MS` |
 | `fw:stream:ingest` | stream + group `workers` | Ingest queue: entries in flight between XADD and the worker's XACK+XDEL | none; entries are deleted after the fold write, never trimmed |
@@ -187,10 +188,12 @@ Two viable approaches. The worker uses (A); (B) is the alternative if pruning pr
 Every `FW_INDEX_PRUNE_EVERY` writes per source (default `1 000`), the worker prunes `idx:source:<device>` plus the global, closed and history indexes:
 
 ```
-ZREMRANGEBYSCORE idx:source:sensor-a -inf (now - 604800000)
+ZREMRANGEBYSCORE idx:source:sensor-a -inf (now - event_ttl_days × 86400000)
 ```
 
-This deletes every member whose score is older than 7 days. It is O(log n + m) where m is the number removed — cheap, because m is normally 0 or 1.
+This deletes every member whose score is older than the configured retention window
+(7 days by default). It is O(log n + m) where m is the number removed — cheap,
+because m is normally 0 or 1.
 
 - Cost: at 16.7 writes/s, one prune per 1 000 writes per source is effectively free; even during a 500/s storm it stays ≈0.5 commands/s fleet-wide.
 - A source that stops producing events is never pruned again, but it also never grows — a key with only old members is a few KB until it is deleted. Add a sweeper for dead sources if that matters (§6.2.C).
@@ -225,7 +228,7 @@ If the UI only ever showed a live feed, the payload keys could be written with n
 #### How to verify it is working
 
 ```
-# per source, never more than 7 days of events
+# per source, never more than the configured event-retention window
 ZCARD idx:source:sensor-a      # <= 1 000/min / 500 sources x 10 080 min = 20 160
 
 # oldest member should never be older than the retention window

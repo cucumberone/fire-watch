@@ -158,6 +158,14 @@ export const SEVERITY_COLOR_DEFAULTS = [
 ];
 export const SEVERITY_COLOR_KEYS = SEVERITY_COLOR_DEFAULTS.map((c) => c.key);
 
+export const DEFAULT_EVENT_TTL_DAYS = 7;
+
+export function isValidEventTtlDays(days) {
+  return Number.isSafeInteger(days)
+    && days > 0
+    && Number.isSafeInteger(days * 86400 * 1000);
+}
+
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export function cleanHexColor(value) {

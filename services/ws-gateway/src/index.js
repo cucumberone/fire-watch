@@ -59,6 +59,10 @@ import {
   validateSetSeverityColors,
   severityColorsFrame,
 } from './severityColors.js';
+import {
+  eventTtlFrame,
+  validateSetEventTtl,
+} from './eventTtl.js';
 import { STORM_DEFAULTS, validateStormDismiss, stormDismissedFrame } from './storm.js';
 import {
   validateSetIngestSchema,
@@ -294,6 +298,16 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'setSeverityColors') {
       await handleSetSeverityColors(frame, send);
+      return;
+    }
+
+    if (frame.op === 'eventTtl') {
+      await handleEventTtlRead(send);
+      return;
+    }
+
+    if (frame.op === 'setEventTtl') {
+      await handleSetEventTtl(frame, send);
       return;
     }
 
@@ -1094,6 +1108,51 @@ async function handleSetSeverityColors(frame, send) {
   }
 }
 
+async function handleEventTtlRead(send) {
+  try {
+    send(eventTtlFrame(await reader.readEventTtlDays()));
+  } catch (err) {
+    log.warn('event TTL read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'event_ttl_read_failed',
+      message: 'could not read the event retention setting',
+    }));
+  }
+}
+
+async function handleSetEventTtl(frame, send) {
+  const verdict = validateSetEventTtl(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+
+  try {
+    await reader.writeEventTtlDays(verdict.days);
+  } catch (err) {
+    log.error('event TTL write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'event_ttl_failed',
+      message: 'could not save the event retention setting, retry',
+    }));
+    return;
+  }
+
+  log.info('event TTL updated', { by: verdict.by, days: verdict.days });
+  send(eventTtlFrame(verdict.days));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'eventTtl',
+      origin: POD_NAME,
+      days: verdict.days,
+    }));
+  } catch (err) {
+    log.error('event TTL broadcast failed after a durable write', { err: String(err) });
+  }
+}
+
 /**
  * `{"op":"ingestSchema"}` — the live ingest contract and the identifier selection.
  *
@@ -1532,7 +1591,8 @@ async function handleAlertMessage(raw) {
     return;
   }
 
-  if (!parsed.key) return;
+  if (!parsed.key
+    && !['columns', 'severityColors', 'eventTtl', 'ingestSchema'].includes(parsed.kind)) return;
 
   // An ack change is broadcast as its own frame, so every pod's clients see the
   // new state without a re-read (docs/acknowledge.md §5).
@@ -1564,6 +1624,15 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'severityColors') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = severityColorsFrame(parsed.colors || {});
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (parsed.kind === 'eventTtl') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = eventTtlFrame(parsed.days);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }

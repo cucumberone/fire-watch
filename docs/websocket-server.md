@@ -90,6 +90,7 @@ a liveness answer, not a request.
 | `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
 | `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`config:columns`), broadcast on write ([configuration.md](configuration.md) §8) |
 | `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`config:severity-colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
+| `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`config:event-ttl`), broadcast on write ([configuration.md](configuration.md) §12) |
 | `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`input-schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
 | `journal` | `{"op":"journal","key":"<32-hex>","text":"…","by":"name"}` | append one signed note to `journal:<key>`; replies with the entry and fans out ([journal.md](journal.md) §4) |
 | `journals` | `{"op":"journals","keys":[…≤200],"limit":50}` | newest-first notes for those keys |
@@ -533,6 +534,7 @@ commands and its own validator; no op lets a client send arbitrary Valkey comman
 | Journal | `appendJournal` | `journal:<key>` (append + `LTRIM` + `PEXPIRE`) |
 | Data to columns | `writeColumns` | `config:columns` |
 | Severity colours | `writeSeverityColors` | `config:severity-colors` |
+| Event retention | `writeEventTtlDays` | `config:event-ttl` |
 | Ingest schema | `writeIngestSchema` | `input-schema` |
 | Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |
 

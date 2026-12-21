@@ -695,8 +695,8 @@ The server side stayed: `idx:event:closed` is still maintained by the fold and
 bounded read rather than a SCAN (`docs/websocket-server.md` §3.5).
 
 A **left navigation rail** sits beside all of this, holding **Board** (the tabs
-above) and the three **Configuration** pages: **Data to columns**, **Ingest schema**
-and **Severity colours**. The rail is collapsible and the choice is remembered;
+above) and the four **Configuration** pages: **Data to columns**, **Ingest schema**,
+**Severity colours** and **Event retention**. The rail is collapsible and the choice is remembered;
 collapsed it keeps its icons and `aria-label`s so it stays usable rather than
 becoming a mystery strip. Configuration pages are NOT tabs: they are a different
 kind of screen, and putting "Data to columns" beside "Open alerts" would imply it is

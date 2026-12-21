@@ -54,11 +54,22 @@ import {
   SEVERITY_COLOR_KEYS,
   mergeSeverityColors,
   defaultSeverityColors,
+  DEFAULT_EVENT_TTL_DAYS,
+  isValidEventTtlDays,
   cleanHexColor,
   contrastText,
   blendHex,
   severityPaletteVars,
 } from './lib.js';
+
+test('event TTL accepts positive whole days within the supported range', () => {
+  assert.equal(DEFAULT_EVENT_TTL_DAYS, 7);
+  assert.equal(isValidEventTtlDays(1), true);
+  assert.equal(isValidEventTtlDays(30), true);
+  assert.equal(isValidEventTtlDays(0), false);
+  assert.equal(isValidEventTtlDays(1.5), false);
+  assert.equal(isValidEventTtlDays(Number.MAX_SAFE_INTEGER), false);
+});
 
 const gunzip = async (bytes) => gunzipSync(Buffer.from(bytes));
 import { gzipSync } from 'node:zlib';

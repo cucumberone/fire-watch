@@ -21,6 +21,7 @@ import { COLUMNS_KEY } from './columns.js';
 import { INPUT_SCHEMA_KEY, SCHEMA_FIELD, IDENTIFIER_KEYS_FIELD } from './ingestSchema.js';
 import { SEVERITY_COLORS_KEY } from './severityColors.js';
 import { STORM_MAX_RECORDS } from './storm.js';
+import { DEFAULT_EVENT_TTL_DAYS, EVENT_TTL_KEY } from './eventTtl.js';
 
 /**
  * The open-event snapshot's hash read, as one server-side script.
@@ -1128,6 +1129,26 @@ export class ValkeyReader {
     for (const [err] of res || []) {
       if (err) throw err;
     }
+    return true;
+  }
+
+  /** Read the shared event-record retention setting, defaulting to seven days. */
+  async readEventTtlDays() {
+    const c = await this.connect();
+    const raw = await c.hget(EVENT_TTL_KEY, 'days');
+    if (raw === null || raw === undefined) return DEFAULT_EVENT_TTL_DAYS;
+    const days = Number(raw);
+    if (!Number.isSafeInteger(days) || days <= 0
+      || !Number.isSafeInteger(days * 86400 * 1000)) {
+      throw new Error(`invalid stored event TTL days: ${raw}`);
+    }
+    return days;
+  }
+
+  /** Store the global event-record retention setting. */
+  async writeEventTtlDays(days) {
+    const c = await this.connect();
+    await c.hset(EVENT_TTL_KEY, 'days', String(days));
     return true;
   }
 

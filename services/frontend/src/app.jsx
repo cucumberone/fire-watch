@@ -23,6 +23,7 @@ import {
   Refresh as RefreshIcon,
   Pause as PauseIcon,
   PlayArrow as PlayArrowIcon,
+  Timer as TimerIcon,
   ViewColumn as ViewColumnIcon,
 } from '@mui/icons-material';
 import {
@@ -67,6 +68,8 @@ import {
   mergeSeverityColors,
   cleanHexColor,
   severityPaletteVars,
+  DEFAULT_EVENT_TTL_DAYS,
+  isValidEventTtlDays,
 } from './lib.js';
 
 const EVENT_LIMIT = 500;
@@ -790,6 +793,7 @@ function useSocket(config) {
   const [columns, setColumns] = useState(() => mergeColumns({}));
   // Global severity palette (config:severity-colors), merged over the defaults.
   const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
+  const [eventTtlDays, setEventTtlDays] = useState(DEFAULT_EVENT_TTL_DAYS);
   // The GLOBAL ingest contract: which `EVT_*` keys the ingress accepts, and which
   // of them mint an identity when `EVT_Identifier` is blank.
   //
@@ -1278,6 +1282,10 @@ function useSocket(config) {
       setSeverityColors(mergeSeverityColors(frame.colors));
       return;
     }
+    if (frame.op === 'eventTtl') {
+      if (isValidEventTtlDays(frame.days)) setEventTtlDays(frame.days);
+      return;
+    }
     if (frame.op === 'ingestSchema') {
       // The live contract. NOT merged onto any default here: the document IS the
       // schema, so merging would resurrect a key the operator removed and the
@@ -1498,6 +1506,7 @@ function useSocket(config) {
       // per-client replay.
       ws.send(JSON.stringify({ op: 'columns' }));
       ws.send(JSON.stringify({ op: 'severityColors' }));
+      ws.send(JSON.stringify({ op: 'eventTtl' }));
 
       // Same for the ingest contract: an operator may have added a key, and a
       // disconnected tab would otherwise keep showing the old one.
@@ -1858,6 +1867,16 @@ function useSocket(config) {
     return true;
   }, []);
 
+  const saveEventTtl = useCallback((days, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — event retention not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setEventTtl', days, by }));
+    return true;
+  }, []);
+
   /**
    * Read the live ingest contract.
    *
@@ -1930,6 +1949,7 @@ function useSocket(config) {
     storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
+    eventTtlDays, saveEventTtl,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -2756,6 +2776,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
       {item('columns', 'Data to columns', ColumnsIcon)}
       {item('schema', 'Ingest schema', SchemaIcon)}
       {item('colors', 'Severity colours', PaletteIcon)}
+      {item('retention', 'Event retention', TimerIcon)}
     </nav>
   );
 }
@@ -3019,6 +3040,64 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
           </tbody>
         </table>
       </Box>
+    </Box>
+  );
+}
+
+function EventTtlPanel({ days, onSave, operatorName }) {
+  const [draft, setDraft] = useState(String(days));
+  useEffect(() => { setDraft(String(days)); }, [days]);
+
+  const parsedDays = /^\d+$/.test(draft.trim()) ? Number(draft) : NaN;
+  const valid = isValidEventTtlDays(parsedDays);
+  const dirty = draft !== String(days);
+  const save = () => {
+    if (valid) onSave(parsedDays, operatorName || undefined);
+  };
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h2">Event retention</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" size="small" disabled={!dirty}
+                onClick={() => setDraft(String(days))}>
+          Reset
+        </Button>
+        <Button variant="contained" size="small" disabled={!dirty || !valid} onClick={save}>
+          Save for everyone
+        </Button>
+      </Stack>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 760 }}>
+        Set how long event records are retained after their most recent event. The
+        setting is shared by all workers and users; the default is 7 days.
+      </Typography>
+      <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 760 }}>
+        Existing keys keep their current expiry until their next event write. This
+        change does not sweep or immediately expire existing keys. Longer retention
+        increases Valkey storage requirements; review Sizing before increasing it.
+      </MuiAlert>
+      {dirty && !valid ? (
+        <MuiAlert severity="error" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Enter a positive whole number of days.
+        </MuiAlert>
+      ) : null}
+      {dirty && valid ? (
+        <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Unsaved changes. Nothing is shared until you press Save.
+        </MuiAlert>
+      ) : null}
+
+      <TextField
+        type="number"
+        label="Event key TTL (days)"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        size="small"
+        slotProps={{ htmlInput: { min: 1, step: 1, 'aria-label': 'Event key TTL in days' } }}
+        sx={{ width: 220 }}
+      />
     </Box>
   );
 }
@@ -3323,6 +3402,7 @@ function App() {
     storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
+    eventTtlDays, saveEventTtl,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -3877,6 +3957,17 @@ function App() {
           <SeverityColorsPanel
             colors={severityColors}
             onSave={saveSeverityColors}
+            operatorName={operatorName}
+          />
+        </Box>
+      ) : null}
+
+      {area === 'retention' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <EventTtlPanel
+            days={eventTtlDays}
+            onSave={saveEventTtl}
             operatorName={operatorName}
           />
         </Box>

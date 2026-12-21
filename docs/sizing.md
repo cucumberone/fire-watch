@@ -2,6 +2,12 @@
 
 Capacity model for the baseline: **1 000 events/minute sustained, 7-day retention, event size ≥ 2048 B**, with 500 events/s storm peaks.
 
+The event-retention value is configurable under Configuration → Event retention.
+This model and the deployed Valkey limits cover the **7-day default** only. The
+conservative stored-record working set scales approximately linearly with retention:
+for example, 14 days requires about twice the baseline event working set. Re-size
+Valkey before increasing retention; a setting change does not add capacity.
+
 ## 1. Inputs
 
 | Parameter | Value | Source |

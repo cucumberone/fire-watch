@@ -16,7 +16,7 @@
  * one atomic call covers them (docs/valkey.md §2).
  */
 import http from 'node:http';
-import { loadConfig, keys } from './config.js';
+import { eventTtlSecondsFromDays, loadConfig, keys } from './config.js';
 import { createLogger } from './log.js';
 import {
   validateEvent,
@@ -286,6 +286,23 @@ async function processBatch(entries) {
   return results.some((r) => r.outcome === 'retry');
 }
 
+async function refreshEventTtl() {
+  try {
+    const rawDays = await valkey.readEventTtlDays();
+    if (rawDays === null || rawDays === undefined) return;
+    const seconds = eventTtlSecondsFromDays(rawDays);
+    if (cfg.eventTtl !== seconds) {
+      cfg.eventTtl = seconds;
+      log.info('event retention setting applied', { days: seconds / 86400 });
+    }
+  } catch (err) {
+    log.warn('event retention setting read failed; keeping current value', {
+      eventTtlSeconds: cfg.eventTtl,
+      err: String(err),
+    });
+  }
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -365,6 +382,9 @@ async function main() {
     log.error('could not reach valkey through sentinel; starting anyway with readiness false');
   }
   lastWriteOk = connected;
+
+  if (connected) await refreshEventTtl();
+  setInterval(() => { refreshEventTtl(); }, 5000).unref();
 
   // Repair a global event index that is missing records.
   //

@@ -180,7 +180,7 @@ for a history larger than the startup cap or to repair without a restart.
 Every `FW_INDEX_PRUNE_EVERY` writes per source (default `1000` — confirmed as the agreed cadence), the worker also issues:
 
 ```
-ZREMRANGEBYSCORE idx:source:<device> -inf (now - 604800000)
+ZREMRANGEBYSCORE idx:source:<device> -inf (now - event_ttl_days × 86400000)
 ```
 
 - Cost: at 16.7 writes/s sustained with 500 sources and a prune every 1 000 writes, this is **≈0.017 calls/s** fleet-wide — free. Even during a 500/s storm it stays ≈0.5 calls/s.
@@ -355,7 +355,8 @@ master resolving correctly throughout.
 | `FW_CLAIM_IDLE_MS` | Deployment env | `60000` — pending this long → claimable |
 | `FW_CLAIM_INTERVAL_MS` | Deployment env | `30000` |
 | `FW_CONSUMER_GC_IDLE_MS` | Deployment env | `3600000` |
-| `FW_EVENT_TTL` | Deployment env | `604800` (7 days; retention rationale in [sizing.md](sizing.md) §1) |
+| `config:event-ttl` | Configuration page | `7` days by default; workers poll every 5 seconds and apply it to subsequent event writes |
+| `FW_EVENT_TTL` | Deployment env fallback | `604800` seconds, used only until a stored event-retention setting is available |
 | `FW_HISTORY_TTL` | Deployment env | `259200` (3 days, [history.md](history.md)) |
 | `FW_INDEX_PRUNE_EVERY` | Deployment env | `1000` — writes per source between `ZREMRANGEBYSCORE` prunes ([architecture.md](architecture.md) §6.2) |
 | `FW_COMPRESS_MIN` | Deployment env | `1024` — gzip a payload field only if its UTF-8 length ≥ this ([payload-and-compression.md](payload-and-compression.md) §7) |

@@ -447,6 +447,32 @@ test('readSeverityColors/writeSeverityColors round-trip the hash', async () => {
   assert.deepEqual(out, { CRITICAL: { color: '#ff0000' } });
 });
 
+test('event TTL defaults to seven days and persists the configured value', async () => {
+  let stored = null;
+  const client = {
+    async hget(key, field) {
+      assert.equal(key, 'config:event-ttl');
+      assert.equal(field, 'days');
+      return stored;
+    },
+    async hset(key, field, value) {
+      assert.equal(key, 'config:event-ttl');
+      assert.equal(field, 'days');
+      stored = value;
+      return 1;
+    },
+  };
+  const reader = readerWith(client);
+  assert.equal(await reader.readEventTtlDays(), 7);
+  await reader.writeEventTtlDays(30);
+  assert.equal(await reader.readEventTtlDays(), 30);
+});
+
+test('invalid stored event TTL is surfaced instead of silently defaulted', async () => {
+  const reader = readerWith({ async hget() { return '0'; } });
+  await assert.rejects(reader.readEventTtlDays(), /invalid stored event TTL days/);
+});
+
 test('readStormEvents scans storm:rec:* and sorts by last breach', async () => {
   const hashes = {
     'storm:rec:aa': { device: 'dev-a', eventKey: 'check', peak: '120', shed: '20', limit: '100', windowMs: '1000', lastBreachAt: '100' },
@@ -532,7 +558,7 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readStormEvents', 'dismissStormEvents',
+    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readEventTtlDays', 'writeEventTtlDays', 'readStormEvents', 'dismissStormEvents',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',

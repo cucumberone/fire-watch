@@ -56,6 +56,11 @@ one moves `lastSeen`, increments `count` and does not create a record. That is t
 requested behaviour — "update Last occurrence and drop the duplicate event" — and it
 is why storage now grows with **conditions**, not deliveries.
 
+The fold refreshes the record's `PEXPIRE` from the global `config:event-ttl`
+setting, configured in days under Configuration (7 days by default). A saved change
+applies when each key is next written; it does not sweep existing keys. The sizing
+model and Valkey limits cover the 7-day default ([sizing.md](sizing.md)).
+
 ### 2.1 Two duplicates, one rule
 
 The two cases that used to need separate machinery collapse:
@@ -319,8 +324,8 @@ The AOF closes the "up to one hour" window that snapshots left.
 ### 4.4 What is still true from the Dragonfly design
 
 - **`maxmemory-policy noeviction` is mandatory.** Any other policy silently deletes
-  live events — and ingest stream entries — at `maxmemory`, breaking the 7-day
-  retention promise with no signal. With `noeviction`, writes fail loudly: the
+  live events — and ingest stream entries — at `maxmemory`, breaking the configured
+  event-retention promise (7-day default) with no signal. With `noeviction`, writes fail loudly: the
   ingress answers 503, workers leave entries pending, and the backlog becomes visible
   ([fault-tolerance.md](fault-tolerance.md) §3.9).
 - **`maxmemory` must sit ABOVE the working set.** This inverts the usual "leave 20 %

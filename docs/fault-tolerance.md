@@ -34,7 +34,7 @@ Two additional correctness issues:
 | # | Issue | Impact |
 |---|---|---|
 | D8 | Ingest entries can be orphaned or dropped by the transport (first: the former broker's partition handling left at its default; now: a stream consumer that dies with entries pending, or a `MAXLEN` trim) | Pending entries of a dead worker would never be processed; a trim deletes unprocessed entries. |
-| D9 | `maxmemory-policy` never set for Valkey | If it is not `noeviction`, hitting `maxmemory` **silently evicts live events — and ingest stream entries** — and quietly breaks the 7-day retention promise. |
+| D9 | `maxmemory-policy` never set for Valkey | If it is not `noeviction`, hitting `maxmemory` **silently evicts live events — and ingest stream entries** — and quietly breaks the configured event-retention promise (7-day default). |
 
 ## 3. Fixes
 

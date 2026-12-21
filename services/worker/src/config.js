@@ -90,6 +90,18 @@ export function loadConfig() {
   };
 }
 
+export const EVENT_TTL_CONFIG_KEY = 'config:event-ttl';
+
+export function eventTtlSecondsFromDays(rawDays) {
+  const days = Number(rawDays);
+  const seconds = days * 86400;
+  if (!Number.isSafeInteger(days) || days <= 0
+    || !Number.isSafeInteger(seconds * 1000)) {
+    throw new Error(`invalid stored event TTL days: ${rawDays}`);
+  }
+  return seconds;
+}
+
 /**
  * Valkey key names. One place, so a typo cannot silently split the keyspace.
  *

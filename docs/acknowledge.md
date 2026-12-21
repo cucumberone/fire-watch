@@ -26,7 +26,7 @@ Two fields on the existing alert hash, so no new keyspace and no new TTL policy:
 | `ackedBy` | operator label, ≤ 128 chars, sanitised |
 | `ackedAt` | epoch ms |
 
-`event:<key>` already carries a 7-day TTL from the fold. An ack inherits it (it is a field on the same hash), which is correct: the ack is only meaningful while the row exists.
+`event:<key>` already carries the configured event-retention TTL from the fold (7 days by default). An ack inherits it (it is a field on the same hash), which is correct: the ack is only meaningful while the row exists.
 
 **Never created, only extended.** `ackAlert` refuses if the hash does not exist (`EXISTS` check inside the Lua). An ack written onto a missing hash would create a hash containing only ack fields — a row with no severity, no count and no timestamps, which every client would render as a phantom.
 

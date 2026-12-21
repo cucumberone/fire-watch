@@ -23,7 +23,7 @@ This repo sets up an event server.
 - **Probes:** if you see the need for readiness probes, create them and handle them.
 - **Valkey persistence:** use the AOF feature, but refresh that file with a new one from what's left in Valkey once it reaches 32 MB. This is to make restart and reread fast. Implemented as `appendonly yes` + `appendfsync everysec`, with rotation at 32 MB of AOF growth enforced by the `aof-rewriter` sidecar (the engine has no "N bytes of growth" setting, and `auto-aof-rewrite-percentage 0` disables its own trigger rather than relaxing it).
 - **Sentinel:** Valkey Sentinel (`valkey-sentinel`, 3 pods, quorum 2) plus `sentinel-bridge` for role application and the Service endpoint; see [docs/redis-sentinel.md](docs/redis-sentinel.md).
-- **Sizing:** 1 000 events/min sustained (500/s storm peaks), 7-day retention — see [docs/sizing.md](docs/sizing.md), which shows this needs ~52 GiB limit per Valkey pod.
+- **Sizing:** 1 000 events/min sustained (500/s storm peaks), 7-day default retention (configurable) — see [docs/sizing.md](docs/sizing.md), which shows this needs ~52 GiB limit per Valkey pod.
 
 ## Plan
 
@@ -42,7 +42,7 @@ This repo sets up an event server.
 - [Valkey](docs/valkey.md) — master + 2 replicas, `min-replicas-to-write 1`, AOF on every pod, the ingest stream, the `event:<key>` record model, the Lua fold, sizing
 - [Valkey Sentinel](docs/redis-sentinel.md) — failover, `sentinel-bridge`, split-brain walkthrough
 - [Persistence & Durability](docs/persistence-and-durability.md) — how "no data loss" is met (**read §3**)
-- [Configuration](docs/configuration.md) — the left nav and its three pages: Data to columns (global mapping of `EVT_*` keys to column names, `config:columns`, locked core columns), Ingest schema (`input-schema`, operator-added keys, the identifier hash that becomes the record key) and Severity colours (`config:severity-colors`, shared badge/row palette)
+- [Configuration](docs/configuration.md) — the left nav and its four pages: Data to columns (global mapping of `EVT_*` keys to column names, `config:columns`, locked core columns), Ingest schema (`input-schema`, operator-added keys, the identifier hash that becomes the record key), Severity colours (`config:severity-colors`, shared badge/row palette) and Event retention (`config:event-ttl`, event-key TTL in days)
 - [History](docs/history.md) — the per-delivery audit trail: `hist:` + `idx:history`, 3-day retention, why it is written before the fold, `op: history`, the History tab
 - [Workers](docs/workers.md) — consumer group, write then XACK+XDEL, retry, XAUTOCLAIM, DLQ stream, idempotency
 - [WebSocket Server](docs/websocket-server.md) — stateless gateway, subscription protocol, windowed event queries, HPA

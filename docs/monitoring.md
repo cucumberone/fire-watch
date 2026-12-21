@@ -4,9 +4,6 @@
 OpenShift monitoring stack or `kube-prometheus-stack` (for the
 `monitoring.coreos.com/v1` CRDs) plus `kube-state-metrics` and cAdvisor.
 
-The lab overlays **delete** all of it — a lab has neither the CRDs nor a Prometheus,
-so the objects would be rejected or inert ([kustomize.md](kustomize.md) §3).
-
 ---
 
 ## 1. Two exporters, because Valkey has no HTTP endpoint

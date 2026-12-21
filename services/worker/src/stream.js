@@ -88,7 +88,7 @@ export class StreamConsumer {
     try {
       res = await this.reader.write((c) => c.xreadgroup(...args));
     } catch (err) {
-      // The group vanishes if the stream key is lost (e.g. a FLUSHALL in the lab).
+      // The group vanishes if the stream key is lost (e.g. a FLUSHALL).
       if (String(err?.message || err).includes('NOGROUP')) {
         this.ready = false;
         await this.ensureGroup();

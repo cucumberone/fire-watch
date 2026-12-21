@@ -1,6 +1,6 @@
 # Valkey
 
-Primary datastore **and the ingest queue**. **1 master + 2 replicas in production, 1 pod in the lab**, manifests
+Primary datastore **and the ingest queue**. **1 master + 2 replicas**, manifests
 only, no operator. It holds the records, their indexes, the `hist:` trail, the journal
 and the ingest stream `fw:stream:ingest` that http-ingress appends to and workers
 consume (§2.4).
@@ -355,9 +355,6 @@ answers 503 (nginx retries); the worker leaves the entry pending and re-reads it
 Producers add `WAIT 1` on top (§3.1): the engine flag says "a replica is connected",
 `WAIT` says "a replica has *this* write".
 
-**This is why the lab sets it to `0`.** One pod has no replica; `1` would make every
-write fail, and the lab would come up permanently broken in a way that looks like a
-credential problem. The lab also sets `FW_WAIT_REPLICAS=0` (`stream-lab.yaml`).
 
 ### Layer 2 — the endpoint gate (routing)
 
@@ -495,7 +492,7 @@ kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 -a "$VALKEY_PASSWORD" 
 kubectl -n fire-watch exec valkey-1 -- valkey-cli -p 6379 -a "$VALKEY_PASSWORD" INFO replication
 # role:slave, master_link_status:up
 
-# the write gate is ARMED (production: 1 — a lab reports 0 by design)
+# the write gate is ARMED (expect 1)
 kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 -a "$VALKEY_PASSWORD" CONFIG GET min-replicas-to-write
 
 # AOF is on and healthy — on EVERY pod, not just the master

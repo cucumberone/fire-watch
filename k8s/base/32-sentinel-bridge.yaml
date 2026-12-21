@@ -91,7 +91,7 @@ spec:
           # Trade-off: an Always policy needs the registry on every restart. The
           # alternative is pinning an immutable tag per environment, which is the
           # right answer for production (docs/images.md §7). Always is correct
-          # for a lab on a mutable tag.
+          # while the tag is mutable.
           imagePullPolicy: Always
           ports:
             - { name: health, containerPort: 8081 }
@@ -108,7 +108,7 @@ spec:
             # never set, so the process died at startup with
             # "missing required environment variable SENTINELS".
             # Same three hosts the worker uses; the namespace is interpolated
-            # from the pod so the lab and prod share one string.
+            # from the pod so the same string works in any namespace.
             - name: SENTINELS
               value: "sentinel-0.sentinel-headless.$(POD_NAMESPACE):26379,sentinel-1.sentinel-headless.$(POD_NAMESPACE):26379,sentinel-2.sentinel-headless.$(POD_NAMESPACE):26379"
             - { name: FW_VALKEY_MASTER,      value: fire-watch-valkey }

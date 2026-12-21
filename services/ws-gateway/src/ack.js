@@ -201,7 +201,7 @@ export function operatorCloseEvent(record, by, nowMs, eventId = `operator-close-
       // Event key column rendered blank on the one row an operator had just
       // touched.
       //
-      // Measured on the lab: a closed record's payload was
+      // Measured on the test cluster: a closed record's payload was
       //   {msg, EVT_Severity, EVT_Device, EVT_Summary, EVT_Agent, EVT_ClosedBy}
       // while its `type` field still said `unique.test`. The data was there; the
       // payload just never carried it.

@@ -147,7 +147,7 @@ normally diverge. They *can* diverge across a version boundary: records written 
 read path can detect that. A query over an incomplete index is not a query bug — it is
 missing data, and the symptom is "All events is empty" while the live tail has rows.
 
-Measured on the lab: **3 index members for 7 stored records.** Four events existed and
+Measured on the test cluster: **3 index members for 7 stored records.** Four events existed and
 were unlistable.
 
 `reconcileEventIndex` runs at startup, before consuming:

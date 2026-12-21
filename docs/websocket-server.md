@@ -159,7 +159,7 @@ down and drop every client on the pod.
 ### 3.3 `op: resync` — repairing a board that missed a frame
 
 The snapshot is only sent on `subscribe`, which happens once per connection. That
-left a real failure mode, observed in the lab:
+left a real failure mode, observed on the test cluster:
 
 ```
 T0  client renders row X                        X is open
@@ -257,7 +257,7 @@ to "no index" instead of failing every event.
 
 The snapshot runs on **every** connect, so the number of round trips must not grow
 with the number of open alerts. This was got wrong first and had to be measured —
-with 199 open alerts on the lab cluster:
+with 199 open alerts on the test cluster:
 
 | Shape | Time |
 |---|---|

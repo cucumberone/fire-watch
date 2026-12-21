@@ -21,7 +21,7 @@ export function loadConfig() {
     // Path the external nginx posts events to. Anything else is 404.
     eventPath: optional('FW_EVENT_PATH', '/events'),
     // Shared secret the external nginx must send. Empty disables the check —
-    // allowed for a lab, never for production.
+    // must never be left disabled in production.
     ingestToken: optional('FW_INGEST_TOKEN', ''),
     // Refuse bodies larger than this. Must be >= the largest valid event.
     maxBodyBytes: int('FW_MAX_BODY_BYTES', 2 * 1024 * 1024),
@@ -42,8 +42,8 @@ export function loadConfig() {
     masterName: required('VALKEY_MASTER_NAME'),
     valkeyPassword: required('VALKEY_PASSWORD'),
     streamKey: optional('FW_STREAM_KEY', 'fw:stream:ingest'),
-    // Replicas that must acknowledge the XADD before we answer 202. 1 in
-    // production (matches min-replicas-to-write); 0 in the single-pod lab.
+    // Replicas that must acknowledge the XADD before we answer 202. Matches
+    // min-replicas-to-write.
     waitReplicas: int('FW_WAIT_REPLICAS', 1),
     // Bounded so one request cannot flood the stream.
     maxBatch: int('FW_MAX_BATCH', 500),

@@ -43,13 +43,13 @@ test('listPods passes the selector positionally, not as an object', async () => 
     },
   };
 
-  const items = await listPods(core, 'fire-watch-lab', 'app.kubernetes.io/name=valkey');
+  const items = await listPods(core, 'fire-watch', 'app.kubernetes.io/name=valkey');
 
   assert.equal(seen.length, 1);
   const args = seen[0];
   // If this ever becomes a single object again, the object-form regression is back.
   assert.equal(typeof args[0], 'string', 'namespace must be positional arg 0');
-  assert.equal(args[0], 'fire-watch-lab');
+  assert.equal(args[0], 'fire-watch');
   // labelSelector is the 6th positional parameter (index 5).
   assert.equal(args[5], 'app.kubernetes.io/name=valkey');
 
@@ -94,12 +94,12 @@ test('patchEndpoints uses the positional replace signature', async () => {
   };
 
   const pods = new Map([['valkey-0', pod('valkey-0', '10.0.0.7')]]);
-  await patchEndpoints(core, 'fire-watch-lab', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
+  await patchEndpoints(core, 'fire-watch', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
 
   assert.equal(calls.length, 1);
   const [name, namespace, body] = calls[0];
   assert.equal(name, 'valkey');
-  assert.equal(namespace, 'fire-watch-lab');
+  assert.equal(namespace, 'fire-watch');
   assert.equal(body.subsets[0].addresses[0].ip, '10.0.0.7');
   assert.equal(body.subsets[0].ports[0].port, 6379);
   // THE BUG THIS PINS. A REPLACE is a PUT whose body must carry the object name,
@@ -110,7 +110,7 @@ test('patchEndpoints uses the positional replace signature', async () => {
   // Service. It went unnoticed on `dragonfly` only because an earlier controller
   // had already created that object.
   assert.equal(body.metadata.name, 'valkey', 'the replace body MUST name the object');
-  assert.equal(body.metadata.namespace, 'fire-watch-lab');
+  assert.equal(body.metadata.namespace, 'fire-watch');
   assert.equal(body.apiVersion, 'v1');
   assert.equal(body.kind, 'Endpoints');
 });
@@ -149,10 +149,10 @@ test('a 404 on replace creates the Endpoints positionally', async () => {
   };
 
   const pods = new Map([['valkey-0', pod('valkey-0', '10.0.0.9')]]);
-  await patchEndpoints(core, 'fire-watch-lab', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
+  await patchEndpoints(core, 'fire-watch', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
 
   assert.equal(created.length, 1);
-  assert.equal(created[0][0], 'fire-watch-lab', 'namespace is positional arg 0');
+  assert.equal(created[0][0], 'fire-watch', 'namespace is positional arg 0');
   assert.equal(created[0][1].kind, 'Endpoints');
 });
 
@@ -176,7 +176,7 @@ test('a 400 "name undeterminable" on replace also creates the Endpoints', async 
   };
 
   const pods = new Map([['valkey-0', pod('valkey-0', '10.0.0.8')]]);
-  await patchEndpoints(core, 'fire-watch-lab', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
+  await patchEndpoints(core, 'fire-watch', 'valkey', ['valkey-0'], pods, { valkeyPort: 6379 }, silentLog);
 
   assert.equal(created.length, 1, 'the create branch must run');
   assert.equal(created[0][1].metadata.name, 'valkey');
@@ -232,12 +232,12 @@ test('setWritableLabel uses the positional patch signature and sets a Content-Ty
     },
   };
 
-  await setWritableLabel(core, 'fire-watch-lab', 'valkey-0', true, 'fire-watch.io/writable', silentLog);
+  await setWritableLabel(core, 'fire-watch', 'valkey-0', true, 'fire-watch.io/writable', silentLog);
 
   assert.equal(calls.length, 1);
   const [name, namespace, body, , , , , , options] = calls[0];
   assert.equal(name, 'valkey-0');
-  assert.equal(namespace, 'fire-watch-lab');
+  assert.equal(namespace, 'fire-watch');
   assert.equal(body.metadata.labels['fire-watch.io/writable'], 'true');
   assert.ok(options, 'the call must pass an options object carrying the header');
   assert.equal(

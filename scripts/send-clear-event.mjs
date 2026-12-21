@@ -169,7 +169,7 @@ const { bareKeyFor } = await import('../services/worker/src/keygen.js');
 
 const canonical = fromUpstream(EVENT);
 const key = bareKeyFor(canonical);
-const ns = env.NAMESPACE || 'fire-watch-lab';
+const ns = env.NAMESPACE || 'fire-watch';
 const pw = env.VALKEY_PASSWORD || '';
 
 // ------------------------------------------------------------------- reset

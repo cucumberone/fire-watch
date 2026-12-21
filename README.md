@@ -41,14 +41,14 @@ The canvas shows the `fire-watch` namespace boundary, all planned pods, the two 
 - [Networking](docs/networking.md) — Services, Routes, ports, network exposure
 - [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, `XADD` + `WAIT`
 - [Monitoring](docs/monitoring.md) — alert set, stream backlog, redis-exporter for Sentinel
-- [Kustomize](docs/kustomize.md) — base + overlays, `lab` single-replica overlay
+- [Kustomize](docs/kustomize.md) — base + `ghcr` overlay
 - [Sizing](docs/sizing.md) — capacity model
 - [Validation](docs/validation.md) — failure drills and acceptance gate
 - [Roadmap](docs/roadmap.md) — phases, manifest inventory, open decisions
 
 ## Deploy
 
-`k8s/` is a Kustomize tree. The base is the production shape (OpenShift). The lab has two flavours — pick the one that matches your lab cluster, both render the same deployment apart from networking.
+`k8s/` is a Kustomize tree. The base is the production shape (OpenShift); `k8s/overlays/ghcr` uses the same shape with images pulled from GHCR.
 
 ### 1. Configuration first
 
@@ -64,16 +64,16 @@ cp .env.example .env                    # or use the generated .env already pres
 
 **B. From GitHub (`.github/workflows/deploy.yaml`, manual trigger)**
 
-The workflow takes an `environment` input — **`lab`** or **`prod`** — and uses that Environment's variables and secrets. Set them at **Settings → Environments → <lab|prod>**:
+The workflow runs against the **`prod`** GitHub Environment and uses its variables and secrets. Set them at **Settings → Environments → prod**:
 
 | Store | Names |
 |---|---|
 | Variables (plaintext) | `NAMESPACE` |
 | Secrets (masked) | `VALKEY_PASSWORD`, `FW_INGEST_TOKEN`, `KUBECONFIG_B64` |
 
-`NAMESPACE` must match the namespace the overlay hard-codes: `fire-watch-lab` for the lab overlays, `fire-watch` for `k8s/base` and `k8s/overlays/ghcr`. The workflow refuses to run when they disagree.
+`NAMESPACE` must match the namespace hard-coded in `k8s/base` and `k8s/overlays/ghcr`: `fire-watch`. The workflow refuses to run when they disagree.
 
-Then run the **Deploy** workflow, picking the environment and overlay. It defaults to `dry_run: true`, so a first run validates without changing anything.
+Then run the **Deploy** workflow, picking the overlay. It defaults to `dry_run: true`, so a first run validates without changing anything.
 
 > A GitHub-hosted runner cannot reach a private LAN (e.g. MicroK8s on `192.168.50.x`). Path B needs a self-hosted runner or a publicly reachable API server — see [docs/images.md](docs/images.md) §9.4.
 
@@ -90,28 +90,24 @@ Rotation notes — including the extra Sentinel step that a Valkey password chan
 
 ### 2. Build images (on demand)
 
-Each service has its own workflow and every one is **manual** — nothing builds on push. Run the one you changed from the Actions tab ("Run workflow"), pick the **`lab`** or **`prod`** environment, and it pushes `ghcr.io/cucumberone/fire-watch/<service>`.
+Each service has its own workflow. A push to `main` touching the service builds and pushes `ghcr.io/cucumberone/fire-watch/<service>`; manual dispatch is also available. The job is bound to the `prod` environment but does not read any of its variables.
 
-The image path is hard-coded (`ghcr.io/cucumberone/fire-watch/<service>`) and must match the `newName:` entries in `k8s/overlays/ghcr`. The environment selection binds the job to that Environment but does not change where the image is pushed. See [docs/images.md](docs/images.md) §1.2.
+The image path is hard-coded (`ghcr.io/cucumberone/fire-watch/<service>`) and must match the `newName:` entries in `k8s/overlays/ghcr`. See [docs/images.md](docs/images.md) §1.2.
 
 ### 3. Workloads
 
 ```bash
 kubectl kustomize k8s/base | less                     # review production shape
-kubectl apply -k k8s/base                             # OpenShift, production
-
-kubectl apply -k k8s/overlays/lab/openshift          # OpenShift lab (CRC / OCP)
-kubectl apply -k k8s/overlays/lab/kubernetes         # MicroK8s / kind / k3s lab
-
-kubectl delete -k k8s/overlays/lab/kubernetes        # then delete the PVCs too
+kubectl apply -k k8s/base                             # OpenShift internal registry images
+kubectl apply -k k8s/overlays/ghcr                    # production shape, GHCR images
 ```
 
-See [docs/kustomize.md](docs/kustomize.md) §3 for what the lab changes, how the two flavours differ, and what the lab **cannot** test.
+See [docs/kustomize.md](docs/kustomize.md) for the tree and overlay rules.
 
 
 ## Status
 
-**Manifests implemented.** `k8s/base` renders 42 objects. The lab renders 24 (OpenShift flavour) or 22 (Kubernetes flavour) — 1 replica each, no PDBs, no HPA, no monitoring. `k8s/overlays/ghcr` renders the same 42 with every service image repointed at GHCR. All verified with `kubectl kustomize`.
+**Manifests implemented.** `k8s/base` renders 42 objects. `k8s/overlays/ghcr` renders the same 42 with every service image repointed at GHCR. All verified with `kubectl kustomize`.
 
 Still needed before a real deploy:
 
@@ -120,7 +116,7 @@ Still needed before a real deploy:
 | ~~Build images: `worker`, `ws-gateway`, `frontend`, `http-ingress`, `sentinel-bridge`~~ | done — run the per-service workflow on demand; it pushes to GHCR ([docs/images.md](docs/images.md)) |
 | Pin real image digests | base uses tags; production requires digests |
 | ~~Create the Secrets~~ | done — `./scripts/create-secrets.sh` reads `.env`, or use the Deploy workflow |
-| Set Variables + Secrets for both Environments | only if deploying from CI; `lab` and `prod` each need their own copy — see §1 option B |
+| Set Variables + Secrets for the `prod` Environment | only if deploying from CI — see §1 option B |
 | Confirm node size | 52Gi Valkey limit needs 128 GiB nodes to reschedule ([docs/sizing.md](docs/sizing.md) §3.3) |
 | `ghcr-pull` pull secret | only if deploying via `k8s/overlays/ghcr` and the packages stay private ([docs/images.md](docs/images.md) §5) |
 

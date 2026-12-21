@@ -344,7 +344,7 @@ export function missingFromGlobal(sourceKeys, globalKeys) {
  *
  * WHY THIS RUNS AT STARTUP. The All events tab reads ONE zset. Records written
  * before that zset existed were stored but not indexed, so the tab could never list
- * them — measured on the lab as 3 index members for 7 stored records, and the
+ * them — measured on the test cluster as 3 index members for 7 stored records, and the
  * symptom was "All events is empty" with rows sitting in the live tail. A query over
  * an incomplete index is not a query bug; it is missing data, and nothing in the
  * read path can detect it.

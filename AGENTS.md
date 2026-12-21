@@ -17,7 +17,7 @@ This repo sets up an event server.
 
 - Create manifests that fit OpenShift (i.e. **routes instead of ingress**) in the `k8s` directory.
 - **No RabbitMQ.** The HTTP ingress writes straight to a Valkey stream (`XADD fw:stream:ingest`, then `WAIT 1`) and answers 202 only after that; workers read it with a consumer group.
-- **Valkey:** 3 pods (1 master + 2 replicas) on different nodes, **AOF on every pod**. `min-replicas-to-write 1`, enforced by the engine — one Valkey pod can be lost and writes continue, an isolated master refuses writes. Sentinel quorum is 2. The lab runs **1 pod** with it set to `0`.
+- **Valkey:** 3 pods (1 master + 2 replicas) on different nodes, **AOF on every pod**. `min-replicas-to-write 1`, enforced by the engine — one Valkey pod can be lost and writes continue, an isolated master refuses writes. Sentinel quorum is 2.
 - **One record per condition.** The Valkey key is derived from `EVT_Device` + `EVT_Summary` (`event:<sha256[0:32]>`), so a duplicate is dropped by updating `lastSeen` / `count` on the existing hash instead of storing a second record.
 - **Workers:** 3 replicas reading `fw:stream:ingest` with `XREADGROUP` (group `workers`), running the same validate → compress → history → fold logic, and removing an entry with `XACK` + `XDEL` (one MULTI) only after Valkey confirmed the write. Failed entries stay pending and are retried; a dead worker's entries are taken over with `XAUTOCLAIM`; unprocessable ones go to `fw:stream:dlq`.
 - **Probes:** if you see the need for readiness probes, create them and handle them.
@@ -50,7 +50,7 @@ This repo sets up an event server.
 - [Networking](docs/networking.md) — Services, Routes, ports, why NetworkPolicies are omitted
 - [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, the 202 contract, `XADD` + `WAIT`
 - [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before
-- [Kustomize](docs/kustomize.md) — base + overlays, the `lab` single-replica overlay, the `ghcr` image overlay
+- [Kustomize](docs/kustomize.md) — base + the `ghcr` image overlay
 - [Images](docs/images.md) — GitHub Actions build/push to GHCR on a path-filtered `push` to `main` (plus manual dispatch), tag derivation, pull secret, pinning, weekly version purge, repo variables vs secrets for deploy
 - [Sizing](docs/sizing.md) — capacity model and resource totals
 - [Validation](docs/validation.md) — failure drills and acceptance gate

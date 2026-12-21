@@ -65,7 +65,7 @@ spec:
           # Trade-off: an Always policy needs the registry on every restart. The
           # alternative is pinning an immutable tag per environment, which is the
           # right answer for production (docs/images.md §7). Always is correct
-          # for a lab on a mutable tag.
+          # while the tag is mutable.
           imagePullPolicy: Always
           ports:
             - { name: http, containerPort: 8080 }

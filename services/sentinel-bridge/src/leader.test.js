@@ -73,7 +73,7 @@ function makeElector({ lease = null, fail = null, reads = [] } = {}) {
   const kc = { makeApiClient: () => api };
   const elector = new LeaderElector({
     kc,
-    namespace: 'fire-watch-lab',
+    namespace: 'fire-watch',
     leaseName: 'sentinel-bridge-leader',
     identity: 'sentinel-bridge-abc',
     leaseDurationMs: 15000,

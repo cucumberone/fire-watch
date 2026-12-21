@@ -4,7 +4,7 @@
 #   kubectl apply -k k8s/overlays/ghcr
 #
 # Use this when the cluster cannot reach the internal registry (the usual case
-# for a non-OpenShift lab, or an OpenShift cluster building images elsewhere),
+# when an OpenShift cluster builds images elsewhere),
 # or when you simply want the CI-built digest to be the source of truth.
 #
 # Why an overlay and not an edit to the base: the base deliberately points at

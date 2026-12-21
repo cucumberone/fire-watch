@@ -32,7 +32,6 @@
 # `min-replicas-to-write 1` makes the master refuse writes when it cannot see at
 # least one replica. With 3 pods (master + 2 replicas) that keeps writes going
 # with one replica lost, while an isolated master (0 replicas) still refuses.
-# The lab overlay sets it to 0 (one pod, no replica).
 #
 # EVERY pod loads this same file, so AOF is on for the master AND both replicas:
 # a replica persists the replication stream to its own AOF, and a promoted

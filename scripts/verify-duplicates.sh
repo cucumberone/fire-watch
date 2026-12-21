@@ -28,7 +28,7 @@ keyof() {
 
 KEY=$(keyof "$SUMMARY")
 
-rc() { kubectl -n fire-watch-lab exec valkey-0 -c valkey -- \
+rc() { kubectl -n fire-watch exec valkey-0 -c valkey -- \
          valkey-cli -p 6379 --no-auth-warning -a "$PW" --raw "$@"; }
 
 post() {

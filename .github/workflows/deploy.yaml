@@ -1,14 +1,11 @@
 name: Deploy
 
-# Deploys fire-watch to a cluster, into one of two GitHub Environments.
+# Deploys fire-watch to the production cluster in the `prod` GitHub Environment.
 #
-#   Environment: lab  |  prod
+# GitHub resolves `vars.X` / `secrets.X` against the job's Environment first,
+# then the repository defaults.
 #
-# Each environment owns its OWN variables and secrets. GitHub resolves
-# `vars.X` / `secrets.X` against the job's Environment first, then the
-# repository defaults — so one workflow serves both without a single branch.
-#
-# Set them in: Settings → Environments → <lab|prod> → Environment variables /
+# Set them in: Settings → Environments → prod → Environment variables /
 # Environment secrets.
 #
 # Per environment:
@@ -21,10 +18,8 @@ name: Deploy
 # environment. Validating them here would make a deploy fail for a value no step
 # reads.
 #
-# WHY TWO ENVIRONMENTS INSTEAD OF TWO WORKFLOWS. The deploy logic is identical;
-# only the values differ. Two workflows would be two places to fix the same bug,
-# and the day someone patches only one of them the environments silently
-# diverge. Environment-scoped configuration keeps one code path.
+# WHY ENVIRONMENT-SCOPED. The deployment values live in one GitHub Environment,
+# so one workflow is the single place deploy logic can live.
 #
 # WHY MANUAL ONLY. Deploying on every push to main would make an image tag and a
 # cluster mutation the same event. A merge that only fixes a typo in the docs
@@ -39,21 +34,11 @@ name: Deploy
 #   1. a self-hosted runner inside the network (`runs-on: [self-hosted, ...]`)
 #   2. a publicly reachable API server (not recommended without an allow-list)
 #   3. run the same commands locally with `scripts/create-secrets.sh`
-# Point 3 is what works today; this workflow is for a reachable cluster. The
-# `lab` environment is the realistic candidate for a self-hosted runner.
+# Point 3 is what works today; this workflow is for a reachable cluster.
 
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: Target GitHub Environment (picks its vars and secrets)
-        type: choice
-        required: true
-        # No default. A deploy should never land somewhere because a form was
-        # submitted without reading it.
-        options:
-          - lab
-          - prod
       overlay:
         description: Kustomize overlay to apply
         type: choice
@@ -61,8 +46,6 @@ on:
         options:
           - k8s/overlays/ghcr
           - k8s/base
-          - k8s/overlays/lab/openshift
-          - k8s/overlays/lab/kubernetes
       dry_run:
         description: Render only (server-side dry run) — change nothing
         type: boolean
@@ -70,11 +53,10 @@ on:
         # cluster; the operator has to consciously untick this.
         default: true
 
-# Scoped per environment AND never cancelling. Two interleaved applies would
-# update Secrets and objects out of step, leaving the cluster between two
-# desired states. Separate groups so a lab deploy never queues behind prod.
+# Never cancelling. Two interleaved applies would update Secrets and objects
+# out of step, leaving the cluster between two desired states.
 concurrency:
-  group: deploy-fire-watch-${{ inputs.environment }}
+  group: deploy-fire-watch
   cancel-in-progress: false
 
 permissions:
@@ -83,11 +65,11 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    # This is what binds the run to one environment's variables and secrets.
+    # This is what binds the run to the environment's variables and secrets.
     # If the environment does not exist, GitHub creates it with no protection —
     # add required reviewers on `prod` before relying on it.
     environment:
-      name: ${{ inputs.environment }}
+      name: prod
       url: ${{ vars.DEPLOY_URL || '' }}
 
     # Every value the run ACTUALLY consumes, declared once. Anything listed here
@@ -104,7 +86,7 @@ jobs:
       FW_INGEST_TOKEN: ${{ secrets.FW_INGEST_TOKEN }}
       KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
       # ---- inputs
-      TARGET_ENV: ${{ inputs.environment }}
+      TARGET_ENV: prod
       OVERLAY: ${{ inputs.overlay }}
       DRY_RUN: ${{ inputs.dry_run }}
 
@@ -141,9 +123,9 @@ jobs:
           fi
           echo "configuration present for '$TARGET_ENV' (values are never echoed)"
 
-      # The overlays hard-code their own `namespace:` — `k8s/overlays/lab/*` says
-      # `fire-watch-lab`, `k8s/base` says `fire-watch`. That namespace, not
-      # $NAMESPACE, is where `kubectl apply -k` will actually write.
+      # The manifests hard-code `namespace: fire-watch` (`k8s/base` and
+      # `k8s/overlays/ghcr`). That namespace, not $NAMESPACE, is where
+      # `kubectl apply -k` will actually write.
       #
       # If the two disagree, the Secrets land in one namespace and the workloads
       # in another: every pod comes up with an unresolvable secretKeyRef, and the

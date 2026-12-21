@@ -689,7 +689,7 @@ export class ValkeyReader {
    * only removed `idx:event:all`, `idx:event:open` and `idx:event:closed`. Every
    * deleted record therefore left an orphan member behind, and because the worker's
    * prune works on a per-source counter it can be a long time before that member is
-   * trimmed — measured on the lab as two `idx:source:*` keys holding members whose
+   * trimmed — measured on the test cluster as two `idx:source:*` keys holding members whose
    * `event:<key>` hashes were gone (`ttl=-2`). A filtered tail query reads that
    * index, so the visible effect is a backfill that requests records which no longer
    * exist and silently drops them.

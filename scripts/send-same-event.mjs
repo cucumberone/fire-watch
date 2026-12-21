@@ -185,7 +185,7 @@ if (RESET) {
     console.error('send-same-event.mjs: --reset needs VALKEY_PASSWORD in .env');
     process.exit(2);
   }
-  const ns = env.NAMESPACE || 'fire-watch-lab';
+  const ns = env.NAMESPACE || 'fire-watch';
   // The record key must be computed by the SAME code the worker uses, or this
   // deletes a key that does not exist and the re-run is still folded into the
   // original. Import the real function rather than re-deriving the hash.

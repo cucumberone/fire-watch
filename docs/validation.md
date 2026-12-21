@@ -188,8 +188,7 @@ The deployment is acceptable only when:
 - [ ] `evicted_keys == 0` in steady state and `ZCARD idx:event:all` ≤ 10.08M at
       1 000/min × 7d ([sizing.md](sizing.md) §6)
 - [ ] `XLEN fw:stream:ingest` returns to ≈ 0 after every drill and `XLEN fw:stream:dlq` is 0
-- [ ] `min-replicas-to-write` is `1` in production and `0` in the lab, the bridge's
-      `FW_WRITE_GUARD_MIN_REPLICAS` matches it, and `FW_WAIT_REPLICAS` is `1` / `0`
-      ([valkey.md](valkey.md) §3.1)
+- [ ] `min-replicas-to-write` is `1`, the bridge's `FW_WRITE_GUARD_MIN_REPLICAS`
+      matches it, and `FW_WAIT_REPLICAS` is `1` ([valkey.md](valkey.md) §3.1)
 - [ ] the documented residuals (direct-pod-IP READS of a stale master; the §4.2 write
       window; total PVC loss) are recorded in [roadmap.md](roadmap.md)

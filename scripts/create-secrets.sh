@@ -68,7 +68,7 @@ apply_secret fire-watch-ingress \
 
 echo
 echo "Done. Next:"
-echo "  kubectl apply -k k8s/overlays/lab/openshift     # or .../kubernetes"
+echo "  kubectl apply -k k8s/overlays/ghcr              # or k8s/base"
 echo
 echo "Order matters on a FIRST install: Valkey reads --requirepass from the"
 echo "Secret at start, and the Sentinels read VALKEY_PASSWORD when they seed"

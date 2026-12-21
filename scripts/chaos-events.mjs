@@ -208,7 +208,7 @@ async function resolveEndpoint(cfg, dotenv) {
   fail(
     'no reachable ingest endpoint. Tried:\n' +
     candidates.map((u) => `  ${u}`).join('\n') +
-    '\n  Check the Service: kubectl -n fire-watch-lab get svc http-ingress',
+    '\n  Check the Service: kubectl -n fire-watch get svc http-ingress',
   );
   return null;
 }
@@ -512,7 +512,7 @@ async function post(url, token, events, { batchSize = 100, dryRun } = {}) {
       fail(
         `cannot reach ${url}: ${detail}\n` +
         `  ${sent} event(s) were already accepted before this failure.\n` +
-        `  Is the ingress reachable from here?  kubectl -n fire-watch-lab get svc http-ingress\n` +
+        `  Is the ingress reachable from here?  kubectl -n fire-watch get svc http-ingress\n` +
         `  Override with --url or INGEST_HOST in .env.`,
       );
     }
@@ -687,8 +687,8 @@ async function main() {
     `\nrepeated CLOSE events (idempotency check):\n` +
     (repeats.length ? repeats.map((r) => `  ${r.id} x${r.times}`).join('\n') : '  (none)') +
     `\n\nverify — counts first, they are the actual assertions:\n` +
-    `  PW=$(kubectl -n fire-watch-lab get secret fire-watch-valkey -o jsonpath='{.data.password}' | base64 -d)\n` +
-    `  R() { kubectl -n fire-watch-lab exec valkey-0 -c valkey -- \\\n` +
+    `  PW=$(kubectl -n fire-watch get secret fire-watch-valkey -o jsonpath='{.data.password}' | base64 -d)\n` +
+    `  R() { kubectl -n fire-watch exec valkey-0 -c valkey -- \\\n` +
     `         redis-cli -a "$PW" --no-auth-warning "$@"; }\n` +
     `\n  # 1. every alert retired\n` +
     `  R ZCARD idx:event:open                     # 0\n` +

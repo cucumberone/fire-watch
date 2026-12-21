@@ -5,7 +5,7 @@ project is most careful about — who owns a key, and what "no data loss" actual
 means for a field a human typed.
 
 **Status: implemented** in the gateway (`journal.js`), the frontend
-(inspector → Journal), and the dev harness. Not yet deployed to the lab.
+(inspector → Journal), and the dev harness.
 
 ---
 
@@ -252,7 +252,7 @@ a **key** belongs there.
 
 ```bash
 # append one note through the gateway
-kubectl -n fire-watch-lab port-forward svc/ws-gateway 18080:8080 &
+kubectl -n fire-watch port-forward svc/ws-gateway 18080:8080 &
 node -e '
 const WS = require("ws"); const ws = new WS("ws://127.0.0.1:18080/ws");
 ws.on("open", () => ws.send(JSON.stringify({op:"journal",
@@ -261,14 +261,14 @@ ws.on("message", (m) => { const f = JSON.parse(m);
   if (f.op === "journal" || f.op === "error") { console.log(JSON.stringify(f)); process.exit(0); } });'
 
 # the list, and its TTL
-PW=$(kubectl -n fire-watch-lab get secret fire-watch-valkey -o jsonpath='{.data.password}' | base64 -d)
-kubectl -n fire-watch-lab exec valkey-0 -c valkey -- \
+PW=$(kubectl -n fire-watch get secret fire-watch-valkey -o jsonpath='{.data.password}' | base64 -d)
+kubectl -n fire-watch exec valkey-0 -c valkey -- \
   valkey-cli -a "$PW" --no-auth-warning LRANGE journal:<32-hex> 0 -1
-kubectl -n fire-watch-lab exec valkey-0 -c valkey -- \
+kubectl -n fire-watch exec valkey-0 -c valkey -- \
   valkey-cli -a "$PW" --no-auth-warning TTL journal:<32-hex>       # > 0
 
 # durability: the append is in the AOF of every pod (production: valkey-0..2)
-kubectl -n fire-watch-lab exec valkey-0 -c valkey -- \
+kubectl -n fire-watch exec valkey-0 -c valkey -- \
   valkey-cli -a "$PW" --no-auth-warning INFO persistence | grep aof_last_write_status   # ok
 ```
 

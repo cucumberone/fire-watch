@@ -8,7 +8,7 @@ How the five service images are built and published, and how the manifests consu
 that touches `services/worker/**` rebuilds and publishes the worker image; a
 commit that touches only `docs/` or `k8s/` publishes nothing. Each also keeps
 `workflow_dispatch`, for a rebuild with no code change at all (a base-image CVE, a
-re-tag) and for choosing an environment explicitly.
+re-tag).
 
 **`deploy.yaml` stays manual.** Publishing an image and mutating a cluster are
 different decisions, and a merge is the wrong trigger for the second one — see
@@ -41,12 +41,9 @@ the corresponding code change, so skipping them for a schema commit would disabl
 exactly the check the commit needs. `worker` and `sentinel-bridge` do not list it,
 because neither their image nor their tests can observe it.
 
-Every workflow takes an **`environment` input** (`lab` or `prod`) and binds the
-job to it with `environment: ${{ inputs.environment || 'lab' }}`. That is what
-makes `vars.*` and `secrets.*` resolve against the chosen Environment instead of
-the repository defaults — one workflow, either target, no branching (§1.2). The
-`|| 'lab'` is only there because a push run has no inputs; it changes nothing about
-the image (§1.3).
+Every workflow binds its job to the **`prod`** GitHub Environment with
+`environment: prod`. That makes `vars.*` and `secrets.*` resolve against that
+Environment instead of the repository defaults (§1.2).
 
 ```mermaid
 flowchart LR
@@ -95,10 +92,10 @@ which is precisely the failure mode the old `flavor: latest=auto` had.
 would have produced images tagged **only** with a sha and never `latest` — while
 the workflow still read as though it did.
 
-### 1.2 The environment input, and what it changes
+### 1.2 What the environment binding does
 
-All six workflows ask which environment to target. For `deploy.yaml` that is
-load-bearing: it selects the namespace, kubeconfig, and Valkey/ingress
+All six workflows run in the `prod` GitHub Environment. For `deploy.yaml` that is
+load-bearing: it supplies the namespace, kubeconfig, and Valkey/ingress
 credentials (§9).
 
 For the five image workflows it changes **nothing about the image path**. The
@@ -120,17 +117,15 @@ build reports success — the failure appears in the cluster, not in CI, and
 nothing points at the variable. One literal in two places (workflow and overlay)
 is easier to keep honest than an unused override that can silently disagree.
 
-**So what does the environment selection do for a build?** It binds the job to
-that environment, which resolves `vars.*` and `secrets.*` against it. Today the
-image workflows read neither, so choosing `lab` vs `prod` produces the same
-image. The binding is there for consistency with `deploy.yaml` and so
-environment-scoped configuration *can* be added later without another edit to
-five files. If that reads as pointless today: it is — deliberately, rather than
-a variable that looks useful and breaks deploys.
+**So what does the environment binding do for a build?** It resolves `vars.*` and
+`secrets.*` against `prod`. Today the image workflows read neither. The binding is
+there for consistency with `deploy.yaml` and so environment-scoped configuration
+*can* be added later without another edit to five files. If that reads as
+pointless today: it is — deliberately, rather than a variable that looks useful
+and breaks deploys.
 
-**Prerequisite:** the Environments must exist in **Settings → Environments**
-before the first run. If you pick a name that does not exist yet, GitHub creates
-it with no protection.
+**Prerequisite:** the `prod` Environment must exist in **Settings → Environments**
+before the first run. If it does not exist, GitHub creates it with no protection.
 
 ### 1.3 Why push triggers are safe here, and why deploy still is not
 
@@ -144,7 +139,7 @@ Those are now separate workflows, so the two decisions are separable:
 
 Publishing on a merge is only safe because of the path filter. Without it, every
 docs typo would re-tag five images with a new sha and move `latest`, so the tag
-would stop meaning "the code changed" — and `latest` is what the lab overlay
+would stop meaning "the code changed" — and `latest` is what `k8s/overlays/ghcr`
 pulls. With it, a commit changes only the images it actually affects.
 
 `deploy.yaml` deliberately keeps its manual trigger: see §9.3 for the full
@@ -154,22 +149,16 @@ There is still a window where a published image is not deployed. That is
 intended — the deploy step is where a human confirms — and the tags produced are
 printed in the run's step summary so the value to deploy is never guessed.
 
-### 1.4 What a push run does about `environment`
+### 1.4 Environment on push runs
 
-A push run has no `inputs`, so `environment: ${{ inputs.environment }}` would
-resolve to an empty string. GitHub accepts that (the job runs unbound), but it
-silently changes which `vars.*`/`secrets.*` scope applies, so the workflows now
-say:
+A push run has no `inputs`, so the workflows bind both push and dispatch runs
+unconditionally to `prod`:
 
 ```yaml
-environment: ${{ inputs.environment || 'lab' }}
+environment: prod
 ```
 
-`lab` is the stand-in because it is the least privileged of the two environments.
 The image path is hard-coded (§1.2), so no image output depends on this choice.
-If an image build ever needs an environment variable, `lab` is the one whose
-values will be used on a push — which is the right default for a build that
-nobody explicitly routed.
 
 ## 2. Images and contexts
 
@@ -239,7 +228,7 @@ It is done in the workflow rather than the Dockerfile to keep the shipped image 
 
 Each workflow has its own group (`image-<service>-<ref>`) with
 `cancel-in-progress: true`. A shared group would make the worker build cancel the
-frontend build. `deploy.yaml` uses `deploy-fire-watch-<environment>` with
+frontend build. `deploy.yaml` uses `deploy-fire-watch` with
 `cancel-in-progress: false`, because two interleaved applies would leave a cluster
 between two desired states.
 
@@ -290,11 +279,11 @@ kubectl apply -k k8s/overlays/ghcr
 
 That overlay rewrites all five image references. Valkey and the exporters are pulled from `docker.io` and need no credential, so they are not patched.
 
-Verified: `kubectl kustomize k8s/overlays/ghcr` renders 5 `ghcr.io` image references, and the base plus both lab overlays still render unchanged.
+Verified: `kubectl kustomize k8s/overlays/ghcr` renders 5 `ghcr.io` image references, and `k8s/base` still renders unchanged.
 
 ## 7. Pinning for production
 
-The overlay uses `latest` for convenience. That is fine for a lab and wrong for production: anything that moves `latest` silently changes what a restarted pod runs.
+The overlay uses `latest` for convenience. That is wrong for production: anything that moves `latest` silently changes what a restarted pod runs.
 
 Pin per environment by editing the overlay's `newTag`, preferring the `sha-<short>` tag (or the `manual-<timestamp>` tag) that each build prints in its step summary, or the digest:
 
@@ -311,8 +300,7 @@ The base manifests already carry the same warning: production requires digests, 
 
 All five GHCR Deployments set `imagePullPolicy: Always`. This is not tuning, it is
 correctness: with `IfNotPresent` and a mutable tag the kubelet keeps whatever image
-the node already cached, so **a rebuild never deploys**. Observed on the lab
-cluster — `sentinel-bridge` ran `sha256:1b8b9436…` for ten minutes while GHCR held
+the node already cached, so **a rebuild never deploys**. Observed on the cluster — `sentinel-bridge` ran `sha256:1b8b9436…` for ten minutes while GHCR held
 `sha256:4710ad48…`, and nothing in the pod reported the mismatch. Two restarts
 were needed before the fix took effect, which is exactly the kind of silent drift
 that makes an operator distrust a deploy.
@@ -384,28 +372,26 @@ because an unencoded slash 404s and reads as "package does not exist".
 
 ## 9. Deployment configuration
 
-Deployment configuration lives in **two GitHub Environments**, `lab` and `prod`. Which store owns a value is decided by whether it is a credential.
+Deployment configuration lives in the **`prod` GitHub Environment**. Which store owns a value is decided by whether it is a credential.
 
-### 9.0 Two environments, one workflow
+### 9.0 One workflow, one environment
 
-`.github/workflows/deploy.yaml` takes an `environment` input (`lab` or `prod`) and binds the run to that Environment. GitHub resolves `vars.X` and `secrets.X` against the job's Environment before the repository defaults, so one workflow deploys to either target with no branching.
+`.github/workflows/deploy.yaml` binds the run to the `prod` Environment. GitHub resolves `vars.X` and `secrets.X` against the job's Environment before the repository defaults.
 
-| | `lab` | `prod` |
-|---|---|---|
-| `NAMESPACE` | `fire-watch-lab` | `fire-watch` |
-| Overlay | `k8s/overlays/lab/openshift` or `…/kubernetes` | `k8s/base` or `k8s/overlays/ghcr` |
-| Reviewers | none | **add required reviewers** |
-| `KUBECONFIG_B64` | lab cluster | prod cluster |
+| | `prod` |
+|---|---|
+| `NAMESPACE` | `fire-watch` |
+| Overlay | `k8s/base` or `k8s/overlays/ghcr` |
+| Reviewers | **add required reviewers** |
+| `KUBECONFIG_B64` | prod cluster |
 
-**The `NAMESPACE` variable must match the namespace the chosen overlay hard-codes.** The overlays set their own `namespace:` — `k8s/overlays/lab/*` says `fire-watch-lab`, `k8s/base` and `k8s/overlays/ghcr` say `fire-watch`. If the variable disagrees, the Secrets land in one namespace and the workloads in another, and every pod then fails to resolve its `secretKeyRef`.
+**The `NAMESPACE` variable must match the namespace the manifests hard-code.** `k8s/base` and `k8s/overlays/ghcr` set `namespace: fire-watch`. If the variable disagrees, the Secrets land in one namespace and the workloads in another, and every pod then fails to resolve its `secretKeyRef`.
 
 The workflow refuses to run when they disagree (`Reconcile overlay namespace with $NAMESPACE`), printing both values. That check exists because the failure it prevents surfaces on the pod, far from the actual mistake.
 
-Why two environments rather than two workflows: the deploy logic is identical and only the values differ. Two workflows would be two places to fix the same bug, and the day only one is patched the environments silently diverge.
-
 ### 9.1 Which store owns what
 
-Set per environment at **Settings → Environments → <lab|prod>**.
+Set in **Settings → Environments → prod**.
 
 | GitHub store | Values | Why there |
 |---|---|---|
@@ -414,9 +400,9 @@ Set per environment at **Settings → Environments → <lab|prod>**.
 
 They become two Kubernetes Secrets: `fire-watch-valkey` (key `password`) and `fire-watch-ingress` (key `token`). There is no message-broker account any more, so the former broker credentials and the check that a broker-user ConfigMap agreed with them are gone.
 
-`VALKEY_PASSWORD` is deliberately its own value per environment. Sharing it between lab and prod means a lab mistake can authenticate against production.
+`VALKEY_PASSWORD` lives only in the `prod` Environment and is never shared with another environment.
 
-An environment-scoped value overrides the repository default of the same name, so a repo-level `NAMESPACE` will NOT be used once the job binds to an Environment — each environment needs its own copy.
+An environment-scoped value overrides the repository default of the same name, so the `NAMESPACE` value must exist in the `prod` Environment.
 
 `KUBECONFIG_B64` is the base64 of a kubeconfig. Base64 so a multi-line YAML file survives the secret field intact; the workflow decodes it to a `0600` file outside the workspace so it is never picked up by a later `git add` or uploaded as an artifact.
 
@@ -443,9 +429,7 @@ Pods never see GitHub and never see `.env`. They read a Kubernetes Secret inject
 
 `dry_run` defaults to **true**. A mistaken click renders and server-side-validates without mutating anything; the operator has to consciously untick it.
 
-The `environment` input has **no default**. A deploy should not land in production because a form was submitted without being read.
-
-Concurrency is `deploy-fire-watch-<environment>` with `cancel-in-progress: false`: separate groups so a lab deploy never blocks prod, and never cancelling because two interleaved applies would leave a cluster between two desired states.
+Concurrency is `deploy-fire-watch` with `cancel-in-progress: false`: never cancelling because two interleaved applies would leave the cluster between two desired states.
 
 ### 9.4 Reachability
 
@@ -453,11 +437,11 @@ A GitHub-hosted runner is on the public internet and **cannot reach a cluster on
 
 | Option | Note |
 |---|---|
-| self-hosted runner inside the network | `runs-on: [self-hosted, ...]`; the correct answer for a homelab or on-prem cluster |
+| self-hosted runner inside the network | `runs-on: [self-hosted, ...]`; the correct answer for an on-prem cluster |
 | publicly reachable API server | needs an IP allow-list; not recommended |
 | run locally | `./scripts/create-secrets.sh && kubectl apply -k ...` — what works today |
 
-The workflow is written for the first or second case. Nothing about it is wrong for a homelab; it simply will not work until the runner or the API server is reachable.
+The workflow is written for the first or second case. Nothing about it is wrong for an on-prem cluster; it simply will not work until the runner or the API server is reachable.
 
 ### 9.5 Ordering and failure behaviour
 
@@ -471,12 +455,11 @@ The workflow is written for the first or second case. Nothing about it is wrong 
 | rollout waits only on Deployments | Valkey and Sentinel are StatefulSets with slow readiness; waiting on them would make a deploy look hung during a normal single-node reboot |
 | `Summary` runs `always()` | a failed deploy is exactly when you want the step summary, so it cannot be gated on success |
 
-### 9.6 First-time setup per environment
+### 9.6 First-time setup
 
 ```bash
 # 1. Namespace (the manifests do not own it)
-kubectl create namespace fire-watch-lab        # for lab
-kubectl create namespace fire-watch           # for prod
+kubectl create namespace fire-watch
 
 # 2. Generate the values
 openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32   # VALKEY_PASSWORD
@@ -487,4 +470,4 @@ base64 -w0 < ~/.kube/config     # Linux      -> KUBECONFIG_B64
 base64 -i ~/.kube/config        # macOS
 ```
 
-Then in **Settings → Environments → lab** (and again for `prod`): add the five variables and four secrets from §9.1, and set `NAMESPACE` to `fire-watch-lab` for lab / `fire-watch` for prod. On `prod`, add required reviewers.
+Then in **Settings → Environments → prod**: add the variables and secrets from §9.1, and set `NAMESPACE` to `fire-watch`. Add required reviewers.

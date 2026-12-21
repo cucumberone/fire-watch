@@ -48,15 +48,6 @@ on:
       - 'schemas/**'
   workflow_dispatch:
     inputs:
-      environment:
-        description: Target GitHub Environment (lab or prod)
-        type: choice
-        required: true
-        # No default. A build should not claim an environment because a form was
-        # submitted without reading it.
-        options:
-          - lab
-          - prod
       push_latest:
         description: Also tag this build `latest`
         type: boolean
@@ -93,15 +84,11 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    # Binds the run to the chosen Environment, which is what makes `vars.*`
-    # resolve against it instead of the repository defaults. If the environment
-    # does not exist, GitHub creates it with no protection — create it first.
-    # A PUSH run has no input, so it falls back to `lab`. That is deliberate and
-    # it changes NOTHING about the image: the path is hard-coded and the two
-    # environments publish to the same GHCR package. The binding exists only so a
-    # human dispatch can target an environment's variables, and an image build
-    # reads none of them.
-    environment: ${{ inputs.environment || 'lab' }}
+    # The only deployment environment is `prod`. The binding keeps image builds
+    # consistent with deploy.yaml and lets environment-scoped configuration be
+    # added later without another edit to five files; today the job reads no
+    # variables from it.
+    environment: prod
     steps:
       - uses: actions/checkout@v4
 
@@ -186,7 +173,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| Trigger | \`${{ github.event_name }}\` |"
-            echo "| Environment | \`${{ inputs.environment || 'lab (default on push)' }}\` |"
+            echo "| Environment | \`prod\` |"
             echo "| Image | \`${{ env.IMAGE }}\` |"
             echo "| Tags | \`${{ steps.meta.outputs.tags }}\` |"
             echo "| Commit | \`${{ github.sha }}\` |"

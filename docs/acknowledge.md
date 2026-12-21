@@ -353,5 +353,5 @@ kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 --no-auth-warning \
 #    expect {"code":"no_such_event"}
 ```
 
-Verified against the lab cluster: record `1 → 0`, index score `1000 → nil`, second
+Verified against the test cluster: record `1 → 0`, index score `1000 → nil`, second
 delete `missing`.

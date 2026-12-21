@@ -5,9 +5,9 @@
  *
  * Two behaviours here are requirements from the design, not conveniences:
  *
- *  1. `resolveWsHostFromPage` — the plain-Kubernetes lab overlay cannot know the
- *     node address, so the frontend substitutes location.hostname and keeps the
- *     port (docs/kustomize.md §3.0).
+ *  1. `resolveWsHostFromPage` — when enabled, the frontend substitutes
+ *     location.hostname and keeps the port, so a deployment does not need to
+ *     hard-code the node address.
  *
  *  2. `decodePayload` — `msgc` may be gzip + base64. A decode failure must
  *     degrade to a visible marker, never blank an alert

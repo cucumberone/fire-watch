@@ -349,7 +349,7 @@ test('delete removes the record and all three index members', async () => {
 test('delete also removes the per-device index member', async () => {
   // THE LEAK THIS PINS. `idx:source:<device>` is written by the fold, but the
   // delete script only cleaned the three global indexes — so every deleted record
-  // left an orphan member behind. Measured on the lab: two `idx:source:*` keys
+  // left an orphan member behind. Measured on the test cluster: two `idx:source:*` keys
   // holding members whose `event:<key>` hashes were gone (`ttl=-2`). A filtered
   // tail query reads that index, so the visible effect is a backfill that asks for
   // records which no longer exist.

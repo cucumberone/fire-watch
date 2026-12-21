@@ -190,7 +190,7 @@ min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-The lab sets `min-replicas-to-write`, the bridge's `FW_WRITE_GUARD_MIN_REPLICAS` and `FW_WAIT_REPLICAS` to `0`, because one pod has no replica and the guard would refuse every write forever ([kustomize.md](kustomize.md) §3.4).
+`min-replicas-to-write`, the bridge's `FW_WRITE_GUARD_MIN_REPLICAS` and `FW_WAIT_REPLICAS` are `1` in the manifests.
 
 ### 4.2 Why the routing gate is still needed
 

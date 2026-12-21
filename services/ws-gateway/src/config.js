@@ -95,7 +95,7 @@ export function loadConfig() {
     // If the append fails the close still retires the record by the direct-write
     // fallback; it just does not produce an event.
     streamKey: optional('FW_STREAM_KEY', 'fw:stream:ingest'),
-    // Replicas that must acknowledge the XADD (WAIT). 1 in production, 0 in the lab.
+    // Replicas that must acknowledge the XADD (WAIT).
     waitReplicas: int('FW_WAIT_REPLICAS', 1),
 
     // Retention for the per-delivery audit trail. MUST match the worker's

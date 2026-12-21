@@ -66,7 +66,7 @@ export function loadConfig() {
     // Reconcile idx:event:all against the per-source indexes at startup.
     //
     // Exists because events written before the global index existed were stored but
-    // never indexed, so the All events tab could not list them — measured on the lab
+    // never indexed, so the All events tab could not list them — measured on the test cluster
     // as 3 index members for 7 stored records. Nothing in the read path can detect
     // that: it is missing data, not a bad query.
     //

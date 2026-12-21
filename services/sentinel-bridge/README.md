@@ -104,7 +104,7 @@ Cases covered:
 - write guard short of replicas → endpoint withheld
 - split brain, stray master → demoted to Sentinel's choice
 - designated master that is a replica → `REPLICAOF NO ONE`
-- `minReplicas: 0` (lab) → guard disabled
+- `minReplicas: 0` → guard disabled
 - unready master → not published
 - unmappable master address → untouched
 

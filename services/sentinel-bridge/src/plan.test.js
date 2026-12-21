@@ -125,7 +125,7 @@ test('designated master that is a replica is promoted with REPLICAOF NO ONE', ()
   assert.equal(act.type, 'replicaof-no-one');
 });
 
-test('minReplicas 0 disables the write guard (lab mode)', () => {
+test('minReplicas 0 disables the write guard', () => {
   const sentinel = {
     master: { host: 'valkey-0.valkey-headless.ns.svc', port: 6379 },
     masterFlags: ['master'],

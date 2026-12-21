@@ -557,7 +557,7 @@ the full rationale is §8.2; this is the wire-level summary the code refers to.
 gateway (handleClose)
   closeEvent = operatorCloseEvent(record)            # echoes source + payload.msg verbatim
   XADD fw:stream:ingest * evt <closeEvent> src operator
-  WAIT <FW_WAIT_REPLICAS> 5000                        # 1 in production, 0 in the lab
+  WAIT <FW_WAIT_REPLICAS> 5000                        # 1
   on any failure -> closeAlert(bareKey, ...)          # direct write, logged at warn (§8.2.3)
 
 worker

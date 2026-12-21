@@ -5,8 +5,6 @@
 #   kube-state-metrics        (pod labels, restart counters)
 #   cAdvisor                  (container_memory_working_set_bytes)
 #
-# The lab overlays DELETE this file: neither CRD exists on a lab cluster, and a
-# lab has no Prometheus. See overlays/lab/common/delete-monitoring.yaml.
 #
 # Metric names below were taken from the sources, not guessed:
 #   Valkey     redis_exporter v1.66.0 (INFO field -> metric mapping)

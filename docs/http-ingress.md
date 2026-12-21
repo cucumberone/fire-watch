@@ -75,7 +75,7 @@ The Service is `NodePort` with a **fixed** port so the external nginx config is 
 
 `X-Ingest-Token` must equal `FW_INGEST_TOKEN`, which comes from `Secret/fire-watch-ingress`. Comparison is constant-time-ish (length + XOR accumulate) — not a perfect side-channel defence, but it costs nothing and removes the obvious timing oracle.
 
-**Empty `FW_INGEST_TOKEN` disables the check.** That is allowed for the lab and must never be used in production: an unauthenticated ingest endpoint inside a shared namespace means anything that can reach the Service can inject events.
+**Empty `FW_INGEST_TOKEN` disables the check.** That must never be used in production: an unauthenticated ingest endpoint inside a shared namespace means anything that can reach the Service can inject events.
 
 ## 6. Finding the master, readiness
 
@@ -97,7 +97,7 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_MAX_BODY_BYTES` | `2097152` | request size cap |
 | `FW_MAX_BATCH` | `500` | events per request |
 | `FW_CONFIRM_TIMEOUT_MS` | `10000` | `WAIT` timeout before answering 503 |
-| `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write`; `0` in the lab ([kustomize.md](kustomize.md), `stream-lab.yaml`) |
+| `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
 | `SENTINELS` | — | `host:port` list of the Sentinels |
 | `VALKEY_MASTER_NAME` | — | Sentinel monitor name |

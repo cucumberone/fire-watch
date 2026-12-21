@@ -42,7 +42,7 @@ Implementation order, open decisions, and known deviations from the spec.
 
 ## 2. Manifest inventory — Kustomize tree
 
-`k8s/` is a Kustomize tree: a **base** describing the plan of record, and **overlays** that adjust it per environment. Layout, rationale and the lab overlay are specified in [kustomize.md](kustomize.md).
+`k8s/` is a Kustomize tree: a **base** describing the plan of record, and **overlays** that adjust it per environment. Layout and rationale are specified in [kustomize.md](kustomize.md).
 
 | Path | Contents |
 |---|---|
@@ -61,11 +61,7 @@ Implementation order, open decisions, and known deviations from the spec.
 | `base/42-frontend.yaml` | Deployment, ConfigMap, Service, Route |
 | `base/60-monitoring.yaml` | 2 ServiceMonitors + 4 PrometheusRules (`fire-watch-stream`, `-valkey`, `-sentinel`, `-workloads`) |
 | `base/kustomization.yaml` | resource list + namespace + common labels |
-| `overlays/lab/common/` | **lab base**: 1 replica each, tiny pods, no PDBs, no HPA, no monitoring, 512mb Valkey, `min-replicas-to-write 0`, bridge guard 0, `stream-lab.yaml` (`FW_WAIT_REPLICAS=0` on http-ingress and ws-gateway) — shared by both flavours ([kustomize.md](kustomize.md) §3) |
-| `overlays/lab/openshift/` | Route-based lab (24 objects) |
-| `overlays/lab/kubernetes/` | NodePort lab, Routes deleted (22 objects) |
 | `overlays/ghcr/` | production shape, images from GHCR ([images.md](images.md) §6) |
-| `overlays/prod/` | (later) digest pinning, Route hostnames, quota bumps |
 
 **Deliberately absent, with the reason:**
 
@@ -74,11 +70,11 @@ Implementation order, open decisions, and known deviations from the spec.
 | `00-namespace.yaml` | the namespace already exists and is shared with other workloads — creating it, or a ResourceQuota/LimitRange in it, would affect things we do not own ([networking.md](networking.md) §5.1) |
 | `*secret*.yaml` | credentials are created out of band, never committed: `fire-watch-valkey` and `fire-watch-ingress`, via `scripts/create-secrets.sh` or the deploy workflow ([images.md](images.md) §9) |
 | `50-networkpolicies.yaml` | removed from scope while the namespace is shared ([networking.md](networking.md) §5) |
-| `10`–`14-rabbitmq-*.yaml`, `overlays/lab/common/rabbitmq-lab.yaml` | **removed** — the message broker was replaced by the Valkey stream (§4) |
+| `10`–`14-rabbitmq-*.yaml` | **removed** — the message broker was replaced by the Valkey stream (§4) |
 
 Rules for every manifest: pinned image digests, explicit `resources`, probes on every container, `securityContext` with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` where possible, pod anti-affinity, and no `:latest`.
 
-Overlay rule: **overlays change replicas, resources, storage, schedules and hostnames — never a durability or safety invariant.** Those live in the base and are reviewed there. The lab's `min-replicas-to-write 0` / guard 0 / `FW_WAIT_REPLICAS=0` trio is the one documented exception, forced by having no replica.
+Overlay rule: **overlays change replicas, resources, storage, schedules and hostnames — never a durability or safety invariant.** Those live in the base and are reviewed there.
 
 ## 3. Open decisions
 
@@ -94,9 +90,7 @@ Overlay rule: **overlays change replicas, resources, storage, schedules and host
 | 3.8 | Record key definition | **decided:** `event:<sha256(EVT_Device + 0x1f + EVT_Summary)[0:32]>` ([valkey.md](valkey.md) §2). Two identically-worded faults collapse into one row — accepted | no |
 | 3.9 | Storm events aging out of alerts | alert state TTL is 7d, so an unclosed alert silently disappears with its last event; consider a longer TTL once retention is validated | no |
 | 3.10 | `EVT_Summary` is part of the record key | Two reworded reports of one fault are two rows, and two identically-worded faults are one. Producers must therefore keep summaries stable — an operator-visible consequence of content identity ([valkey.md](valkey.md) §2) | no |
-| 3.11 | Lab H/A overlay (`overlays/lab-ha`) | cheap 3-replica rehearsal of Sentinel quorum, failover and `XAUTOCLAIM`, small resources ([kustomize.md](kustomize.md) §4) | no |
 | 3.12 | NetworkPolicies | **removed from scope** while the namespace is shared. Re-add once we own the namespace ([networking.md](networking.md) §5.4) | no |
-| 3.13 | Kubernetes flavour | **decided:** production OpenShift only; the **lab** has two flavours (`lab/openshift` and `lab/kubernetes`) sharing `lab/common` ([kustomize.md](kustomize.md) §3.0) | no |
 | 3.14 | Volume backups for the Valkey PVCs | needed to cover total PVC loss now that no copy exists outside Valkey ([persistence-and-durability.md](persistence-and-durability.md) §4) | no |
 
 ## 4. Known deviations from `AGENTS.md`, and decisions that changed the design
@@ -105,7 +99,7 @@ Overlay rule: **overlays change replicas, resources, storage, schedules and host
 |---|---|---|
 | "RabbitMQ: 3 replicas of the latest RabbitMQ server with quorum queues" | **Replaced.** RabbitMQ was removed; the ingest queue is the Valkey stream `fw:stream:ingest` with consumer group `workers` and dead-letter stream `fw:stream:dlq` | One stateful system instead of two: the stream inherits Valkey's replication, AOF, Sentinel failover and split-brain gates. http-ingress `XADD`s + `WAIT 1` before 202; workers `XREADGROUP`, retry from the PEL forever, `XAUTOCLAIM` dead consumers' entries, `XACK`+`XDEL` last ([architecture.md](architecture.md) §4–5, [workers.md](workers.md) §6) |
 | Audit copies (event audit queue as WAL, journal audit exchange) | **Dropped** by decision | Durability rests on AOF on every Valkey pod + replication + `min-replicas-to-write 1` + `WAIT 1`. Cost: total loss of all three Valkey PVCs is no longer recoverable in-system ([persistence-and-durability.md](persistence-and-durability.md) §3.1, §4) |
-| "Valkey: … always find 2 replicas to receive writes — `min-replicas-to-write 2`" | **Changed to `min-replicas-to-write 1`** | With 2, losing either replica stopped all writes; with 1, any one Valkey pod can be lost and ingest continues, while an isolated master still refuses. Accepted cost: a bounded partition window where an old master that kept one replica can accept writes that are discarded on demotion — bounded by `WAIT 1`, bridge endpoint withholding, client re-resolution and nginx retry ([fault-tolerance.md](fault-tolerance.md) §4.1). The lab runs 1 pod with `0` |
+| "Valkey: … always find 2 replicas to receive writes — `min-replicas-to-write 2`" | **Changed to `min-replicas-to-write 1`** | With 2, losing either replica stopped all writes; with 1, any one Valkey pod can be lost and ingest continues, while an isolated master still refuses. Accepted cost: a bounded partition window where an old master that kept one replica can accept writes that are discarded on demotion — bounded by `WAIT 1`, bridge endpoint withholding, client re-resolution and nginx retry ([fault-tolerance.md](fault-tolerance.md) §4.1). |
 | "Valkey shall use AOF feature" | **met** — on every pod | `appendonly yes` + `appendfsync everysec`, with rotation at 32 MB of growth enforced by a sidecar because the engine cannot express that rule ([valkey.md](valkey.md) §4.2) |
 | "Redis Sentinels are needed for the workers, I think" | confirmed: needed for workers, http-ingress, the gateway and the Service selector | [redis-sentinel.md](redis-sentinel.md) |
 | "Valkey operator is off the table" | honoured — everything is raw manifests plus a small bridge controller | this document |

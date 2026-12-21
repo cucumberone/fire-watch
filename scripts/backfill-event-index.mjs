@@ -41,7 +41,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry-run') || args.includes('-n');
 const NAMESPACE = (args.find((a) => a.startsWith('--namespace=')) || '').split('=')[1]
-  || process.env.NAMESPACE || 'fire-watch-lab';
+  || process.env.NAMESPACE || 'fire-watch';
 const POD = (args.find((a) => a.startsWith('--pod=')) || '').split('=')[1]
   || 'valkey-0';
 const CONTAINER = 'valkey';

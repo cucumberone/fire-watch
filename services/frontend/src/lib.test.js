@@ -50,6 +50,14 @@ import {
   INGEST_CORE_KEYS,
   INGEST_DEFAULT_KEYS,
   MAX_KEY_LEN,
+  SEVERITY_COLOR_DEFAULTS,
+  SEVERITY_COLOR_KEYS,
+  mergeSeverityColors,
+  defaultSeverityColors,
+  cleanHexColor,
+  contrastText,
+  blendHex,
+  severityPaletteVars,
 } from './lib.js';
 
 const gunzip = async (bytes) => gunzipSync(Buffer.from(bytes));
@@ -1860,4 +1868,47 @@ test('the enriched width hooks are declared after the column list they read', ()
     assert.ok(hookAt > namesAt,
       `the ${table} enriched width hook must come after enrichedColNames`);
   }
+});
+
+
+// ------------------------------------------------------- severity colours
+test('severity colour defaults cover every internal severity', () => {
+  const d = defaultSeverityColors();
+  assert.deepEqual(SEVERITY_COLOR_KEYS, SEVERITY_COLOR_DEFAULTS.map((c) => c.key));
+  for (const c of SEVERITY_COLOR_DEFAULTS) assert.match(d[c.key].color, /^#[0-9a-f]{6}$/);
+});
+
+test('cleanHexColor normalises and rejects invalid values', () => {
+  assert.equal(cleanHexColor('#ABC'), '#aabbcc');
+  assert.equal(cleanHexColor(' #DC2626 '), '#dc2626');
+  assert.equal(cleanHexColor('not-a-colour'), '');
+});
+
+test('mergeSeverityColors overrides valid keys and ignores the rest', () => {
+  const m = mergeSeverityColors({ CRITICAL: { color: '#00FF00' }, NOPE: { color: '#000' } });
+  assert.equal(m.CRITICAL.color, '#00ff00');
+  assert.equal(m.NOPE, undefined);
+  assert.equal(m.WARNING.color, defaultSeverityColors().WARNING.color);
+});
+
+test('contrastText picks a readable foreground', () => {
+  assert.equal(contrastText('#ffffff'), '#1a1a1a');
+  assert.equal(contrastText('#000000'), '#ffffff');
+  assert.equal(contrastText('#dc2626'), '#ffffff');
+});
+
+test('blendHex mixes toward the base', () => {
+  assert.equal(blendHex('#ff0000', '#ffffff', 0), '#ffffff');
+  assert.equal(blendHex('#ff0000', '#ffffff', 1), '#ff0000');
+  assert.equal(blendHex('#000000', '#ffffff', 0.5), '#808080');
+});
+
+test('severityPaletteVars emits only changed severities', () => {
+  assert.deepEqual(severityPaletteVars(defaultSeverityColors(), false), {});
+  const v = severityPaletteVars({ CRITICAL: { color: '#00ff00' } }, false);
+  assert.equal(v['--sev-critical-bg'], '#00ff00');
+  assert.equal(v['--sev-critical-fg'], '#1a1a1a');
+  assert.ok(v['--row-critical']);
+  assert.equal(v['--bar-critical'], '#00ff00');
+  assert.equal(v['--sev-warning-bg'], undefined, 'unchanged severities stay on the CSS default');
 });

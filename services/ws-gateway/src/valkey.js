@@ -19,6 +19,7 @@
 import Redis from 'ioredis';
 import { COLUMNS_KEY } from './columns.js';
 import { INPUT_SCHEMA_KEY, SCHEMA_FIELD, IDENTIFIER_KEYS_FIELD } from './ingestSchema.js';
+import { SEVERITY_COLORS_KEY } from './severityColors.js';
 
 /**
  * The open-event snapshot's hash read, as one server-side script.
@@ -1088,6 +1089,40 @@ export class ValkeyReader {
     }
     const pipe = c.multi().del(COLUMNS_KEY);
     if (fields.length > 0) pipe.hset(COLUMNS_KEY, ...fields);
+    const res = await pipe.exec();
+    for (const [err] of res || []) {
+      if (err) throw err;
+    }
+    return true;
+  }
+
+  /**
+   * Read the global severity colour hash.
+   *
+   * Returns the RAW stored map (possibly empty). Merging onto the defaults is
+   * `mergeSeverityColors` in severityColors.js, so an empty hash means "all
+   * defaults". NO TTL, like the other configuration documents.
+   */
+  async readSeverityColors() {
+    const c = await this.connect();
+    const raw = await c.hgetall(SEVERITY_COLORS_KEY);
+    const out = {};
+    for (const [key, value] of Object.entries(raw || {})) {
+      const parsed = safeParse(value);
+      if (parsed && typeof parsed === 'object') out[key] = parsed;
+    }
+    return out;
+  }
+
+  /** Replace the severity colour configuration (DEL + HSET in one MULTI). */
+  async writeSeverityColors(colors) {
+    const c = await this.connect();
+    const fields = [];
+    for (const [key, value] of Object.entries(colors || {})) {
+      fields.push(key, JSON.stringify(value));
+    }
+    const pipe = c.multi().del(SEVERITY_COLORS_KEY);
+    if (fields.length > 0) pipe.hset(SEVERITY_COLORS_KEY, ...fields);
     const res = await pipe.exec();
     for (const [err] of res || []) {
       if (err) throw err;

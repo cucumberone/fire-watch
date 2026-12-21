@@ -63,6 +63,10 @@ import {
   linkState,
   insertAllEvent,
   allEventRowKey,
+  SEVERITY_COLOR_DEFAULTS,
+  mergeSeverityColors,
+  cleanHexColor,
+  severityPaletteVars,
 } from './lib.js';
 
 const EVENT_LIMIT = 500;
@@ -777,6 +781,8 @@ function useSocket(config) {
   // first reply — the pre-feature column names — and an unreachable gateway degrades
   // to that rather than to an empty table.
   const [columns, setColumns] = useState(() => mergeColumns({}));
+  // Global severity palette (config:severity-colors), merged over the defaults.
+  const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
   // The GLOBAL ingest contract: which `EVT_*` keys the ingress accepts, and which
   // of them mint an identity when `EVT_Identifier` is blank.
   //
@@ -1218,6 +1224,12 @@ function useSocket(config) {
       setColumns(mergeColumns(frame.columns));
       return;
     }
+    if (frame.op === 'severityColors') {
+      // The global severity palette, from a read or a broadcast. Merged onto the
+      // defaults so a partial store cannot blank a severity.
+      setSeverityColors(mergeSeverityColors(frame.colors));
+      return;
+    }
     if (frame.op === 'ingestSchema') {
       // The live contract. NOT merged onto any default here: the document IS the
       // schema, so merging would resurrect a key the operator removed and the
@@ -1429,6 +1441,7 @@ function useSocket(config) {
       // renamed a column while this tab was disconnected, and the gateway has no
       // per-client replay.
       ws.send(JSON.stringify({ op: 'columns' }));
+      ws.send(JSON.stringify({ op: 'severityColors' }));
 
       // Same for the ingest contract: an operator may have added a key, and a
       // disconnected tab would otherwise keep showing the old one.
@@ -1742,6 +1755,19 @@ function useSocket(config) {
   }, []);
 
   /**
+   * Save the global severity palette. Same server-wins rule as saveColumns.
+   */
+  const saveSeverityColors = useCallback((next, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — severity colours not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setSeverityColors', colors: next, by }));
+    return true;
+  }, []);
+
+  /**
    * Read the live ingest contract.
    *
    * On connect, like the column configuration. The answer may be `source: 'file'`,
@@ -1811,6 +1837,7 @@ function useSocket(config) {
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
     columns, loadColumns, saveColumns,
+    severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -2636,6 +2663,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
       {open ? <div className="navgroup">Configuration</div> : null}
       {item('columns', 'Data to columns', ColumnsIcon)}
       {item('schema', 'Ingest schema', SchemaIcon)}
+      {item('colors', 'Severity colours', PaletteIcon)}
     </nav>
   );
 }
@@ -2790,6 +2818,129 @@ function pickEditable(map) {
     out[key] = { label: row.label, asColumn: Boolean(row.asColumn) };
   }
   return out;
+}
+
+/**
+ * Configuration → Severity colours.
+ *
+ * Maps each internal severity onto the colour its badge and row use. GLOBAL, like
+ * Data to columns: saved to the gateway (Valkey `config:severity-colors`) and
+ * broadcast, so every operator sees the same palette.
+ *
+ * Editing is local until Save, for the same reason as the column names: a colour
+ * written on every picker input would flash half-finished palettes onto other
+ * operators' boards mid-edit.
+ */
+function SeverityColorsPanel({ colors, onSave, operatorName }) {
+  const [draft, setDraft] = useState(() => mergeSeverityColors(colors));
+  const serverJson = JSON.stringify(colors);
+  useEffect(() => { setDraft(mergeSeverityColors(colors)); }, [serverJson]);
+
+  const dirty = useMemo(
+    () => JSON.stringify(pickColors(draft)) !== JSON.stringify(pickColors(mergeSeverityColors(colors))),
+    [serverJson, JSON.stringify(pickColors(draft))],
+  );
+
+  const set = (key, value) => setDraft((prev) => ({
+    ...prev,
+    [key]: { color: cleanHexColor(value) || prev[key].color },
+  }));
+
+  const save = () => onSave(pickColors(draft), operatorName || undefined);
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h2">Severity colours</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" size="small" disabled={!dirty}
+                onClick={() => setDraft(mergeSeverityColors(colors))}>
+          Reset
+        </Button>
+        <Button variant="contained" size="small" disabled={!dirty} onClick={save}>
+          Save for everyone
+        </Button>
+      </Stack>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 760 }}>
+        These settings are shared by every user of this Fire-Watch. Each severity has
+        a badge colour and a row tint derived from it.
+      </Typography>
+
+      {dirty ? (
+        <MuiAlert severity="info" sx={{ mb: 1.5 }}>
+          Unsaved changes. Nothing is shared until you press Save.
+        </MuiAlert>
+      ) : null}
+
+      <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+        <table className="cfgtbl">
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Colour</th>
+              <th>Preview</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SEVERITY_COLOR_DEFAULTS.map((c) => {
+              const current = draft[c.key]?.color ?? c.color;
+              return (
+                <tr key={c.key}>
+                  <td className="mono">{c.label}</td>
+                  <td>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        value={current}
+                        onChange={(e) => set(c.key, e.target.value)}
+                        aria-label={`Colour for ${c.label}`}
+                        style={{ width: 44, height: 30, padding: 0, border: 0,
+                                 background: 'transparent', cursor: 'pointer' }}
+                      />
+                      <TextField
+                        value={current}
+                        onChange={(e) => set(c.key, e.target.value)}
+                        size="small"
+                        inputProps={{ 'aria-label': `Hex colour for ${c.label}`, maxLength: 7 }}
+                        sx={{ width: 120 }}
+                      />
+                    </Stack>
+                  </td>
+                  <td>
+                    <span className={`sev sev-${c.key.toLowerCase()}`}
+                          style={{ background: current,
+                                   color: contrastTextForPreview(current) }}>
+                      {c.label.toUpperCase()}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Box>
+    </Box>
+  );
+}
+
+/** The payload of the colour form: `{SEVERITY: {color}}` for every row. */
+function pickColors(map) {
+  const out = {};
+  for (const c of SEVERITY_COLOR_DEFAULTS) {
+    out[c.key] = { color: map[c.key]?.color ?? c.color };
+  }
+  return out;
+}
+
+/** Minimal luminance-based text colour for the live preview swatch. */
+function contrastTextForPreview(hex) {
+  const c = cleanHexColor(hex);
+  if (!c) return '#ffffff';
+  const r = parseInt(c.slice(1, 3), 16);
+  const g = parseInt(c.slice(3, 5), 16);
+  const b = parseInt(c.slice(5, 7), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1a1a1a' : '#ffffff';
 }
 
 /**
@@ -3070,9 +3221,11 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    columns, loadColumns, saveColumns, dbUp,
+    columns, loadColumns, saveColumns,
+    severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
+    dbUp,
   } = useSocket(config);
   const {
     themePreference, darkMode, rowColor, setTheme, setRowColor, operatorName, setOperatorName,
@@ -3404,7 +3557,9 @@ function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh',
-                 overflow: 'hidden' }} className={rowColor ? 'color-rows' : ''}>
+                 overflow: 'hidden',
+                 ...severityPaletteVars(severityColors, darkMode) }}
+           className={rowColor ? 'color-rows' : ''}>
         <AppBar position="static">
           <Toolbar variant="dense">
             <Typography variant="h1" sx={{ mr: 1.5 }}>Fire-Watch</Typography>
@@ -3578,6 +3733,17 @@ function App() {
           <IngestSchemaPanel
             contract={ingestContract}
             onSave={saveIngestSchema}
+            operatorName={operatorName}
+          />
+        </Box>
+      ) : null}
+
+      {area === 'colors' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <SeverityColorsPanel
+            colors={severityColors}
+            onSave={saveSeverityColors}
             operatorName={operatorName}
           />
         </Box>

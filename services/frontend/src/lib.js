@@ -145,6 +145,114 @@ export const COLUMN_DEFAULTS = [
   { key: 'EVT_URL', label: 'URL', defaultOn: false },
 ];
 
+/**
+ * Severity palette defaults, mirroring SEVERITY_COLOR_DEFAULTS in
+ * services/ws-gateway/src/severityColors.js and the CSS tokens in build.js.
+ */
+export const SEVERITY_COLOR_DEFAULTS = [
+  { key: 'FATAL', label: 'Fatal', color: '#000000' },
+  { key: 'CRITICAL', label: 'Critical', color: '#dc2626' },
+  { key: 'WARNING', label: 'Warning', color: '#f59e0b' },
+  { key: 'HARMLESS', label: 'Harmless', color: '#16a34a' },
+  { key: 'CLOSE', label: 'Close', color: '#15803d' },
+];
+export const SEVERITY_COLOR_KEYS = SEVERITY_COLOR_DEFAULTS.map((c) => c.key);
+
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+export function cleanHexColor(value) {
+  if (typeof value !== 'string') return '';
+  const s = value.trim().toLowerCase();
+  if (!HEX_COLOR_RE.test(s)) return '';
+  if (s.length === 4) return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  return s;
+}
+
+function hexToRgb(hex) {
+  const c = cleanHexColor(hex);
+  if (!c) return null;
+  return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+}
+
+function rgbToHex([r, g, b]) {
+  const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+/** Relative luminance (0..1) of an RGB triple. */
+function luminance([r, g, b]) {
+  const f = (v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+
+/** Text colour that reads on the given background: near-black or white. */
+export function contrastText(hex) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return '#ffffff';
+  return luminance(rgb) > 0.45 ? '#1a1a1a' : '#ffffff';
+}
+
+/** Blend `hex` over `baseHex` at `alpha` of the foreground colour. */
+export function blendHex(hex, baseHex, alpha) {
+  const fg = hexToRgb(hex);
+  const bg = hexToRgb(baseHex) || [255, 255, 255];
+  if (!fg) return baseHex;
+  return rgbToHex(fg.map((v, i) => v * alpha + bg[i] * (1 - alpha)));
+}
+
+/**
+ * CSS custom properties overriding the built-in severity palette.
+ *
+ * Only severities whose colour differs from the built-in default are emitted, so
+ * an untouched install still follows the light/dark CSS tokens exactly. The
+ * badge, row tint and coloured left bar are all derived from the chosen colour so
+ * they cannot disagree.
+ *
+ * @param {object} colors  `{SEVERITY: {color}}` (merged map)
+ * @param {boolean} dark   whether the dark palette base is in effect
+ */
+export function severityPaletteVars(colors, dark) {
+  const merged = mergeSeverityColors(colors);
+  const defaults = defaultSeverityColors();
+  const out = {};
+  for (const c of SEVERITY_COLOR_DEFAULTS) {
+    const key = c.key;
+    const color = merged[key].color;
+    if (color === defaults[key].color) continue;
+    const base = dark ? '#141414' : '#ffffff';
+    const rowBg = blendHex(color, base, dark ? 0.24 : 0.14);
+    const rowFg = contrastText(rowBg);
+    const k = key.toLowerCase();
+    out[`--sev-${k}-bg`] = color;
+    out[`--sev-${k}-fg`] = contrastText(color);
+    out[`--row-${k}`] = rowBg;
+    out[`--row-${k}-fg`] = rowFg;
+    out[`--bar-${k}`] = color;
+  }
+  return out;
+}
+
+export function defaultSeverityColors() {
+  const out = {};
+  for (const c of SEVERITY_COLOR_DEFAULTS) out[c.key] = { color: c.color };
+  return out;
+}
+
+export function mergeSeverityColors(stored) {
+  const out = defaultSeverityColors();
+  if (!stored || typeof stored !== 'object') return out;
+  const keys = new Set(SEVERITY_COLOR_KEYS);
+  for (const [key, value] of Object.entries(stored)) {
+    if (!keys.has(key) || !value || typeof value !== 'object') continue;
+    const color = cleanHexColor(value.color);
+    if (color) out[key] = { color };
+  }
+  return out;
+}
+
 /** Configurable keys in presentation order. */
 export const COLUMN_KEYS = COLUMN_DEFAULTS.map((c) => c.key);
 

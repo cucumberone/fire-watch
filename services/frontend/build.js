@@ -54,6 +54,8 @@ const css = `
   --row-harmless:#e3f6e8;    --row-harmless-fg:#14532d;
   --row-close:#d9f2e1;       --row-close-fg:#14532d;
   --row-unknown:#f4f4f5;     --row-unknown-fg:#3f3f46;
+  --bar-fatal:#dc2626;       --bar-critical:#dc2626; --bar-warning:#f59e0b;
+  --bar-harmless:#16a34a;    --bar-close:#15803d;
   --pre-bg:rgba(127,127,127,.12);
   /* The band separating the tab strip from the panes. One value for both themes:
      it is an ACCENT, not a surface, so it must not fade into the dark background
@@ -82,6 +84,8 @@ const css = `
     --row-harmless:#12301e;    --row-harmless-fg:#bbf7d0;
     --row-close:#0f2b1b;       --row-close-fg:#bbf7d0;
     --row-unknown:#27272a;     --row-unknown-fg:#d4d4d8;
+    --bar-fatal:#dc2626;       --bar-critical:#dc2626; --bar-warning:#f59e0b;
+    --bar-harmless:#16a34a;    --bar-close:#15803d;
     --pre-bg:rgba(127,127,127,.18);
     --band:#14532d;
   }
@@ -106,6 +110,8 @@ const css = `
   --row-harmless:#12301e;    --row-harmless-fg:#bbf7d0;
   --row-close:#0f2b1b;       --row-close-fg:#bbf7d0;
   --row-unknown:#27272a;     --row-unknown-fg:#d4d4d8;
+  --bar-fatal:#dc2626;       --bar-critical:#dc2626; --bar-warning:#f59e0b;
+  --bar-harmless:#16a34a;    --bar-close:#15803d;
   --pre-bg:rgba(127,127,127,.18);
   --band:#14532d;
 }
@@ -373,11 +379,11 @@ pre.detail { margin:.25rem 0 0; padding:.6rem; background:var(--pre-bg);
 .color-rows tr.row-unknown  td { background:var(--row-unknown);  color:var(--row-unknown-fg); }
 /* FATAL is pure black in both themes, so its bar is red rather than a darker
    shade of black, which would be invisible. */
-.color-rows tr.row-fatal    td:first-child { box-shadow: inset 3px 0 0 #dc2626; }
-.color-rows tr.row-critical td:first-child { box-shadow: inset 3px 0 0 #dc2626; }
-.color-rows tr.row-warning  td:first-child { box-shadow: inset 3px 0 0 #f59e0b; }
-.color-rows tr.row-harmless td:first-child { box-shadow: inset 3px 0 0 #16a34a; }
-.color-rows tr.row-close    td:first-child { box-shadow: inset 3px 0 0 #15803d; }
+.color-rows tr.row-fatal    td:first-child { box-shadow: inset 3px 0 0 var(--bar-fatal); }
+.color-rows tr.row-critical td:first-child { box-shadow: inset 3px 0 0 var(--bar-critical); }
+.color-rows tr.row-warning  td:first-child { box-shadow: inset 3px 0 0 var(--bar-warning); }
+.color-rows tr.row-harmless td:first-child { box-shadow: inset 3px 0 0 var(--bar-harmless); }
+.color-rows tr.row-close    td:first-child { box-shadow: inset 3px 0 0 var(--bar-close); }
 .color-rows tr.retirement td { opacity:1; }
 .color-rows td .dim { color:inherit; opacity:.7; }
 

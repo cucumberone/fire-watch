@@ -422,6 +422,31 @@ test('appendHistories writes every row and its index member', async () => {
   assert.deepEqual(cmds[2][1][2], 'delete-a-1');
 });
 
+test('readSeverityColors/writeSeverityColors round-trip the hash', async () => {
+  let stored = {};
+  const client = {
+    async hgetall() { return stored; },
+    multi() {
+      const m = {
+        _ops: [],
+        del() { this._ops.push(['del']); return this; },
+        hset(k, ...f) { this._ops.push(['hset', k, ...f]); return this; },
+        async exec() {
+          const hs = this._ops.find((o) => o[0] === 'hset');
+          stored = {};
+          for (let i = 2; i < hs.length; i += 2) stored[hs[i]] = hs[i + 1];
+          return this._ops.map(() => [null, 1]);
+        },
+      };
+      return m;
+    },
+  };
+  const r = readerWith(client);
+  await r.writeSeverityColors({ CRITICAL: { color: '#ff0000' } });
+  const out = await r.readSeverityColors();
+  assert.deepEqual(out, { CRITICAL: { color: '#ff0000' } });
+});
+
 test('delete without a device still works (older callers, unknown source)', async () => {
   let seen;
   const client = {
@@ -468,7 +493,7 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed',
+    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',

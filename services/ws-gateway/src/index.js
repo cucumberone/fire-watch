@@ -55,6 +55,11 @@ import {
   columnsFrame,
 } from './columns.js';
 import {
+  mergeSeverityColors,
+  validateSetSeverityColors,
+  severityColorsFrame,
+} from './severityColors.js';
+import {
   validateSetIngestSchema,
   ingestSchemaFrame,
   SCHEMA_FIELD,
@@ -268,6 +273,16 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'setIngestSchema') {
       await handleSetIngestSchema(frame, send);
+      return;
+    }
+
+    if (frame.op === 'severityColors') {
+      await handleSeverityColorsRead(send);
+      return;
+    }
+
+    if (frame.op === 'setSeverityColors') {
+      await handleSetSeverityColors(frame, send);
       return;
     }
 
@@ -938,6 +953,66 @@ async function handleSetColumns(frame, send) {
 }
 
 /**
+ * `{"op":"severityColors"}` — the global severity palette.
+ *
+ * Answers with the DEFAULTS MERGED over whatever is stored, so a client never has
+ * to know what a default is. An empty hash is a valid answer meaning "all defaults".
+ */
+async function handleSeverityColorsRead(send) {
+  let stored;
+  try {
+    stored = await reader.readSeverityColors();
+  } catch (err) {
+    log.warn('severity-colors read failed', { err: String(err) });
+    send(severityColorsFrame(mergeSeverityColors({})));
+    return;
+  }
+  send(severityColorsFrame(mergeSeverityColors(stored)));
+}
+
+/**
+ * `{"op":"setSeverityColors","colors":{"CRITICAL":{"color":"#ff0000"}, …}}`
+ * — replace the global severity palette. Broadcast like the other configuration.
+ */
+async function handleSetSeverityColors(frame, send) {
+  const verdict = validateSetSeverityColors(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+
+  let next;
+  try {
+    const stored = await reader.readSeverityColors();
+    next = mergeSeverityColors({ ...stored, ...verdict.colors });
+    await reader.writeSeverityColors(next);
+  } catch (err) {
+    log.error('severity-colors write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'severity_colors_failed',
+      message: 'could not save the severity colours, retry',
+    }));
+    return;
+  }
+
+  log.info('severity colours updated', {
+    by: verdict.by, keys: Object.keys(verdict.colors),
+  });
+
+  send(severityColorsFrame(next));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'severityColors',
+      origin: POD_NAME,
+      colors: next,
+    }));
+  } catch (err) {
+    log.error('severity-colors broadcast failed after a durable write', { err: String(err) });
+  }
+}
+
+/**
  * `{"op":"ingestSchema"}` — the live ingest contract and the identifier selection.
  *
  * Answers `source: 'file'` with `schema: null` when nothing is stored. That is a
@@ -1386,6 +1461,17 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'columns') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = columnsFrame(parsed.columns || {});
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  // A severity-colour change. Broadcast-only, like columns: the writing pod
+  // already answered the originating client with the merged palette.
+  if (parsed.kind === 'severityColors') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = severityColorsFrame(parsed.colors || {});
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }

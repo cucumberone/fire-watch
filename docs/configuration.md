@@ -327,3 +327,39 @@ The gateway accepts those names too. Its allowlist was `COLUMN_KEYS` exactly, so
 rejected what the form was happy to send; it now also accepts `EVT_[A-Za-z0-9_]{1,61}`
 — the same shape the ingest contract enforces for an added key, so a name that could
 not be an ingest key still cannot be stored as a column name.
+
+
+## 11. Severity colours
+
+The third configuration page. Maps each internal severity (`FATAL`, `CRITICAL`,
+`WARNING`, `HARMLESS`, `CLOSE`) onto the colour its badge and row use.
+
+| | |
+|---|---|
+| Storage | Valkey hash `config:severity-colors`, field = severity, value = `{color}` |
+| Lifetime | **no TTL** |
+| Who writes | the gateway (`op: setSeverityColors`), after validating every colour |
+| Who reads | the frontend, via `op: severityColors` on every connect; broadcast on change |
+| Defaults | the CSS tokens in `build.js` (`#000`, `#dc2626`, `#f59e0b`, `#16a34a`, `#15803d`) |
+
+**Global, like Data to columns.** A per-browser palette would mean two operators
+looking at one incident with different colours, so the choice is shared and
+broadcast on save.
+
+### 11.1 Protocol
+
+```json
+{"op":"severityColors"}
+{"op":"severityColors","colors":{"CRITICAL":{"color":"#dc2626"}, …}}
+
+{"op":"setSeverityColors","by":"gunnar","colors":{"CRITICAL":{"color":"#ff0000"}}}
+{"op":"severityColors","colors":{ …the MERGED palette… }}
+```
+
+`setSeverityColors` rejects the whole frame on an unknown severity or an invalid
+hex colour. A changed severity emits CSS custom properties
+(`--sev-<key>-bg/fg`, `--row-<key>`, `--row-<key>-fg`, `--bar-<key>`) on the app
+root; an unchanged severity is not emitted, so an untouched install keeps the
+light/dark CSS exactly as before. The row tint is derived by blending the chosen
+colour over the theme background, and the text colour is picked by luminance, so
+badge, row tint and the coloured left bar cannot disagree.

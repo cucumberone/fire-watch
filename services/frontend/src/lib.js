@@ -1328,6 +1328,8 @@ export function tabBadgeCount(tabId, counts) {
     // Loaded rows, not a live total: this tab is a bounded query, so its badge is
     // "how many I currently hold".
     case 'all': return counts.allEvents;
+    // Loaded rows of the Event Storm query (breaching device+eventKey pairs).
+    case 'storm': return counts.storm;
     // `history` has NO badge, by design: its count is a page size the operator
     // chose (50/100/200), not a fact about the system. A number that reports the
     // limit you just set tells you nothing, and it would have to be re-read on

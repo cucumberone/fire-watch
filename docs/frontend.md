@@ -1156,3 +1156,13 @@ kubectl -n fire-watch delete pod -l app.kubernetes.io/name=frontend --field-sele
 ```
 
 Theme and row-colour preferences survive a pod replacement: they are in `localStorage`, not on the server. Only a user clearing site data loses them.
+
+
+## Event Storm tab
+
+A board tab listing the breaching `(device, eventKey)` pairs recorded by the
+http-ingress storm protection. Columns: **Device**, **Event key**, **Configured**
+(`limit / windowMs` recorded at breach time), **Peak**, **Shed**, **Last breach**.
+Backed by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
+`FW_STORM_RECORD_TTL_MS` TTL). Has its own tab badge (number of breaching pairs)
+and a Refresh button; fetched when the tab is selected and re-fetched on re-click.

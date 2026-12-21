@@ -61,6 +61,7 @@ export function loadConfig() {
     stormEnabled: bool('FW_STORM_ENABLED', true),
     stormMaxPerWindow: int('FW_STORM_MAX_PER_WINDOW', 100),
     stormWindowMs: int('FW_STORM_WINDOW_MS', 1000),
+    stormRecordTtlMs: int('FW_STORM_RECORD_TTL_MS', 3600000),
 
     logLevel: optional('FW_LOG_LEVEL', 'info'),
   };

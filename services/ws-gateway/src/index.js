@@ -59,6 +59,7 @@ import {
   validateSetSeverityColors,
   severityColorsFrame,
 } from './severityColors.js';
+import { STORM_DEFAULTS } from './storm.js';
 import {
   validateSetIngestSchema,
   ingestSchemaFrame,
@@ -273,6 +274,11 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'setIngestSchema') {
       await handleSetIngestSchema(frame, send);
+      return;
+    }
+
+    if (frame.op === 'stormEvents') {
+      await handleStormEventsQuery(send);
       return;
     }
 
@@ -950,6 +956,32 @@ async function handleSetColumns(frame, send) {
     // The write is durable; other pods simply keep their old copy until they reload.
     log.error('columns broadcast failed after a durable write', { err: String(err) });
   }
+}
+
+/**
+ * `{"op":"stormEvents"}` — Event Storm breach records for the board tab.
+ *
+ * Bounded by the number of recent breaching (device, event key) pairs; only those
+ * pairs have a `storm:rec:*` record. The configured limit/window are carried on
+ * each row as recorded at breach time, so the tab shows what the ingress actually
+ * enforced.
+ */
+async function handleStormEventsQuery(send) {
+  let events;
+  try {
+    events = await reader.readStormEvents();
+  } catch (err) {
+    log.warn('storm events read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error', code: 'storm_events_failed', message: 'could not read storm events',
+    }));
+    return;
+  }
+  send(JSON.stringify({
+    op: 'stormEvents',
+    events,
+    defaults: STORM_DEFAULTS,
+  }));
 }
 
 /**

@@ -1085,10 +1085,11 @@ test('filterEvents applies the severity cut and the text cut together', () => {
 
 // ------------------------------------------- tab badges are per-tab, never shared
 test('each tab reports its OWN count', () => {
-  const counts = { alerts: 1, events: 2, allEvents: 3 };
+  const counts = { alerts: 1, events: 2, allEvents: 3, storm: 4 };
   assert.equal(tabBadgeCount('alerts', counts), 1);
   assert.equal(tabBadgeCount('events', counts), 2);
   assert.equal(tabBadgeCount('all', counts), 3);
+  assert.equal(tabBadgeCount('storm', counts), 4);
 });
 
 test('History has no badge, and asking for one throws', () => {
@@ -1430,7 +1431,7 @@ test('a click on the already-selected tab refreshes it', () => {
   assert.ok(openTag > 0, 'the per-tab <Tab> element should still exist');
   assert.match(appSrc.slice(openTag, openTag + 1500), /onClick=\{\(\) => onTabClick\(t\.id\)\}/,
     'the Tab element must report re-clicks through onClick');
-  assert.match(appSrc, /if \(id === 'all' \|\| id === 'history'\) setTabNonce/,
+  assert.match(appSrc, /if \(id === 'all' \|\| id === 'history' \|\| id === 'storm'\) setTabNonce/,
     'only the query-backed tabs need the nonce');
 });
 
@@ -1911,4 +1912,14 @@ test('severityPaletteVars emits only changed severities', () => {
   assert.ok(v['--row-critical']);
   assert.equal(v['--bar-critical'], '#00ff00');
   assert.equal(v['--sev-warning-bg'], undefined, 'unchanged severities stay on the CSS default');
+});
+
+
+// ------------------------------------------------- Event Storm tab wiring
+test('the Event Storm tab is a query-backed tab with its own badge', () => {
+  assert.match(appSrc, /\{ id: 'storm', label: 'Event Storm' \}/);
+  assert.match(appSrc, /if \(frame\.op === 'stormEvents'\)/);
+  assert.match(appSrc, /loadStormEvents\(\)/);
+  assert.match(appSrc, /storm: storm\.events\.length/);
+  assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach'\]/);
 });

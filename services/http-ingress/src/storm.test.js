@@ -5,9 +5,18 @@ import { checkStorm, stormCounts, stormKey } from './storm.js';
 const log = { info() {}, warn() {}, debug() {}, error() {} };
 
 function fakeValkey(handler) {
+  const writes = [];
   return {
+    writes,
     async write(fn) {
-      const c = { eval: async (script, n, key, count, window) => handler(key, Number(count), Number(window)) };
+      const c = {
+        eval: async (script, n, key, ...argv) => {
+          // The breach-record script is a multi-argument write; the counter script
+          // takes (count, window). Record the extra call so tests can see it.
+          if (argv.length > 2) { writes.push({ key, argv }); return 1; }
+          return handler(key, Number(argv[0]), Number(argv[1]));
+        },
+      };
       return fn(c);
     },
   };
@@ -88,4 +97,29 @@ test('fails open when Valkey cannot answer the check', async () => {
   const v = { async write() { throw new Error('ECONNREFUSED'); } };
   const res = await checkStorm([{ source: 'dev-a', type: 'check' }], baseCfg, v, log);
   assert.deepEqual(res, { allowed: true });
+});
+
+test('a shed writes a breach record for the Event Storm tab', async () => {
+  const v = fakeValkey(() => 120);
+  const res = await checkStorm(
+    [{ source: 'dev-a', type: 'check' }],
+    { ...baseCfg, stormRecordTtlMs: 3600000 },
+    v,
+    log,
+  );
+  assert.equal(res.allowed, false);
+  assert.equal(v.writes.length, 1);
+  assert.match(v.writes[0].key, /^storm:rec:[0-9a-f]{32}$/);
+  // argv: peak, device, eventKey, limit, windowMs, now, shed, ttl
+  assert.equal(v.writes[0].argv[0], '120');
+  assert.equal(v.writes[0].argv[1], 'dev-a');
+  assert.equal(v.writes[0].argv[2], 'check');
+  assert.equal(v.writes[0].argv[3], '100');
+  assert.equal(v.writes[0].argv[4], '1000');
+});
+
+test('no breach record is written when events are allowed', async () => {
+  const v = fakeValkey(() => 10);
+  await checkStorm([{ source: 'dev-a', type: 'check' }], baseCfg, v, log);
+  assert.equal(v.writes.length, 0);
 });

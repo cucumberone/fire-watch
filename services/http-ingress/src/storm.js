@@ -28,6 +28,11 @@ export function stormKey(device, eventKey) {
   return `storm:${hash}`;
 }
 
+/** Hash the pair into the breach-record key shown in the Event Storm tab. */
+export function stormRecordKey(device, eventKey) {
+  return `storm:rec:${stormKey(device, eventKey).slice('storm:'.length)}`;
+}
+
 /** Count events per (device, event key) pair. */
 export function stormCounts(events) {
   const counts = new Map();
@@ -79,6 +84,7 @@ export async function checkStorm(events, cfg, valkey, log) {
       if (n > limit) {
         const retryAfterSec = Math.max(1, Math.ceil(windowMs / 1000));
         log.warn('storm shed', { device, eventKey, count, total: n, limit, windowMs });
+        await recordBreach(device, eventKey, n, count, limit, windowMs, cfg, valkey, log);
         return { allowed: false, device, eventKey, retryAfterSec };
       }
     } catch (err) {
@@ -86,4 +92,40 @@ export async function checkStorm(events, cfg, valkey, log) {
     }
   }
   return { allowed: true };
+}
+
+/**
+ * Persist a breaching (device, event key) for the Event Storm tab.
+ *
+ * Written only on a breach, so normal traffic writes nothing. The record keeps the
+ * configured limit/window, the observed peak and the shed count; the TTL is
+ * `FW_STORM_RECORD_TTL_MS` so a culprit stays visible briefly after the storm.
+ * Best-effort: a failed record must not turn a shed into an accepted event.
+ */
+async function recordBreach(device, eventKey, peak, shed, limit, windowMs, cfg, valkey, log) {
+  const key = stormRecordKey(device, eventKey);
+  const ttlMs = cfg.stormRecordTtlMs;
+  const script = `
+    local cur = tonumber(redis.call('HGET', KEYS[1], 'peak') or '0')
+    if tonumber(ARGV[1]) > cur then cur = tonumber(ARGV[1]) end
+    redis.call('HSET', KEYS[1],
+      'device', ARGV[2],
+      'eventKey', ARGV[3],
+      'peak', tostring(cur),
+      'limit', ARGV[4],
+      'windowMs', ARGV[5],
+      'lastBreachAt', ARGV[6])
+    redis.call('HINCRBY', KEYS[1], 'shed', ARGV[7])
+    redis.call('PEXPIRE', KEYS[1], ARGV[8])
+    return 1
+  `;
+  try {
+    await valkey.write((c) => c.eval(
+      script, 1, key,
+      String(peak), String(device), String(eventKey), String(limit),
+      String(windowMs), String(Date.now()), String(shed), String(ttlMs),
+    ));
+  } catch (err) {
+    log.warn('storm record write failed', { device, eventKey, err: String(err) });
+  }
 }

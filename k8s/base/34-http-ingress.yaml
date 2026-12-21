@@ -73,6 +73,8 @@ spec:
             - { name: FW_STORM_ENABLED, value: "true" }
             - { name: FW_STORM_MAX_PER_WINDOW, value: "100" }
             - { name: FW_STORM_WINDOW_MS, value: "1000" }
+            # How long a breach record stays visible in the Event Storm tab.
+            - { name: FW_STORM_RECORD_TTL_MS, value: "3600000" }
 
             # Shared secret the external nginx must send as X-Ingest-Token.
             - name: FW_INGEST_TOKEN

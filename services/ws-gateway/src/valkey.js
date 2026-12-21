@@ -20,6 +20,7 @@ import Redis from 'ioredis';
 import { COLUMNS_KEY } from './columns.js';
 import { INPUT_SCHEMA_KEY, SCHEMA_FIELD, IDENTIFIER_KEYS_FIELD } from './ingestSchema.js';
 import { SEVERITY_COLORS_KEY } from './severityColors.js';
+import { STORM_MAX_RECORDS } from './storm.js';
 
 /**
  * The open-event snapshot's hash read, as one server-side script.
@@ -1128,6 +1129,52 @@ export class ValkeyReader {
       if (err) throw err;
     }
     return true;
+  }
+
+  /**
+   * Read the Event Storm breach records, newest breach first.
+   *
+   * SCAN over `storm:rec:*` is bounded by the number of recent breaches, not the
+   * event log: only breaching (device, event key) pairs ever get a record, and
+   * each expires after `FW_STORM_RECORD_TTL_MS`. The SCAN count keeps each step
+   * cheap; the result is sorted by `lastBreachAt` descending.
+   */
+  async readStormEvents({ limit = STORM_MAX_RECORDS } = {}) {
+    const c = await this.connect();
+    const keys = [];
+    let cursor = '0';
+    do {
+      const res = await c.scan(cursor, 'MATCH', 'storm:rec:*', 'COUNT', 200);
+      cursor = String(res[0]);
+      for (const k of res[1] || []) keys.push(k);
+    } while (cursor !== '0' && keys.length < limit * 4);
+    if (keys.length === 0) return [];
+
+    const out = [];
+    const CHUNK = 256;
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const slice = keys.slice(i, i + CHUNK);
+      const pipe = c.pipeline();
+      for (const k of slice) pipe.hgetall(k);
+      // eslint-disable-next-line no-await-in-loop
+      const res = await pipe.exec();
+      res.forEach((tuple, j) => {
+        const [err, value] = tuple || [];
+        if (err || !value || Object.keys(value).length === 0) return;
+        out.push({
+          hash: slice[j].slice('storm:rec:'.length),
+          device: value.device || '',
+          eventKey: value.eventKey || '',
+          peak: Number(value.peak) || 0,
+          shed: Number(value.shed) || 0,
+          limit: Number(value.limit) || 0,
+          windowMs: Number(value.windowMs) || 0,
+          lastBreachAt: Number(value.lastBreachAt) || 0,
+        });
+      });
+    }
+    out.sort((a, b) => b.lastBreachAt - a.lastBreachAt);
+    return out.slice(0, limit);
   }
 
   /**

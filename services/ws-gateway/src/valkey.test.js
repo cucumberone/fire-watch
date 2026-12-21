@@ -447,6 +447,35 @@ test('readSeverityColors/writeSeverityColors round-trip the hash', async () => {
   assert.deepEqual(out, { CRITICAL: { color: '#ff0000' } });
 });
 
+test('readStormEvents scans storm:rec:* and sorts by last breach', async () => {
+  const hashes = {
+    'storm:rec:aa': { device: 'dev-a', eventKey: 'check', peak: '120', shed: '20', limit: '100', windowMs: '1000', lastBreachAt: '100' },
+    'storm:rec:bb': { device: 'dev-b', eventKey: 'other', peak: '300', shed: '5', limit: '100', windowMs: '1000', lastBreachAt: '200' },
+  };
+  const client = {
+    async scan(_cursor, _m, _p, _c) { return ['0', Object.keys(hashes)]; },
+    pipeline() {
+      const keys = [];
+      return {
+        hgetall(k) { keys.push(k); return this; },
+        async exec() { return keys.map((k) => [null, hashes[k]]); },
+      };
+    },
+  };
+  const out = await readerWith(client).readStormEvents();
+  assert.equal(out.length, 2);
+  assert.equal(out[0].device, 'dev-b', 'newest breach first');
+  assert.equal(out[0].peak, 300);
+  assert.equal(out[1].eventKey, 'check');
+  assert.equal(out[1].hash, 'aa');
+});
+
+test('reads return [] when no storm records exist', async () => {
+  const client = { async scan() { return ['0', []]; } };
+  const out = await readerWith(client).readStormEvents();
+  assert.deepEqual(out, []);
+});
+
 test('delete without a device still works (older callers, unknown source)', async () => {
   let seen;
   const client = {
@@ -493,7 +522,7 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors',
+    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readStormEvents',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',

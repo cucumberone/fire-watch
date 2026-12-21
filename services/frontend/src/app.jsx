@@ -133,6 +133,12 @@ const ALL_EVENT_COLS = ['Severity', 'State', 'First occurrence', 'Last occurrenc
 // watermark rejects still appears here — which is exactly how "did it arrive twice"
 // becomes answerable.
 const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Key'];
+
+// The Event Storm tab: one row per breaching (device, event key) pair, newest
+// breach first. Event key and device are separate columns; the configured
+// limit/window recorded at breach time is shown alongside the observed peak.
+const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach'];
+const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190];
 const HISTORY_DEFAULT_W = [96, 172, 380, 240];
 
 /**
@@ -210,6 +216,7 @@ const TABS = [
   { id: 'alerts', label: 'Open alerts' },
   { id: 'events', label: 'Live events' },
   { id: 'all', label: 'All events' },
+  { id: 'storm', label: 'Event Storm' },
   // No badge: the count would be the operator's own page size, not a system fact.
   { id: 'history', label: 'History', badge: false },
 ];
@@ -814,6 +821,10 @@ function useSocket(config) {
   // fired and its total count), History enumerates ARRIVALS (so it can show that
   // something fired eleven times in four minutes). Sharing state would force one to
   // lie about what it holds.
+  const [storm, setStorm] = useState({
+    events: [], loading: false, error: null, loadedAt: null,
+  });
+
   const [history, setHistory] = useState({
     events: [], loading: false, error: null, truncated: false,
     range: '24h', loadedAt: null,
@@ -1218,6 +1229,18 @@ function useSocket(config) {
       }));
       return;
     }
+    if (frame.op === 'stormEvents') {
+      // Breaching (device, event key) pairs recorded by the http-ingress. Replaced
+      // wholesale: it is a bounded snapshot of the currently recorded breaches.
+      const rows = Array.isArray(frame.events) ? frame.events : [];
+      setStorm({
+        events: rows,
+        loading: false,
+        error: null,
+        loadedAt: Date.now(),
+      });
+      return;
+    }
     if (frame.op === 'columns') {
       // The global configuration, from a read or from another pod's broadcast.
       // Merged onto the defaults so a partial store cannot blank a column.
@@ -1395,6 +1418,12 @@ function useSocket(config) {
       if (frame.code === 'history_failed') {
         setHistory((prev) => ({
           ...prev, loading: false, error: frame.message || 'could not read history',
+        }));
+        return;
+      }
+      if (frame.code === 'storm_events_failed') {
+        setStorm((prev) => ({
+          ...prev, loading: false, error: frame.message || 'could not read storm events',
         }));
         return;
       }
@@ -1699,6 +1728,22 @@ function useSocket(config) {
   }, []);
 
   /**
+   * Ask for the Event Storm breach records.
+   *
+   * A bounded query over the `storm:rec:*` records the ingress writes on a shed,
+   * not a subscription: breaches are rare and the list is small.
+   */
+  const loadStormEvents = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — storm events not requested');
+      return;
+    }
+    setStorm((prev) => ({ ...prev, loading: true, error: null }));
+    ws.send(JSON.stringify({ op: 'stormEvents' }));
+  }, []);
+
+  /**
    * Ask for every event in a time window.
    *
    * A QUERY, not a stream: the window is bounded, it changes slowly relative to a
@@ -1836,6 +1881,7 @@ function useSocket(config) {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
+    storm, loadStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3228,6 +3274,7 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
+    storm, loadStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3305,7 +3352,7 @@ function App() {
     setArea('board');
     // Only the query-backed tabs need a re-read: the live ones stream their own
     // updates.
-    if (id === 'all' || id === 'history') setTabNonce((n) => n + 1);
+    if (id === 'all' || id === 'history' || id === 'storm') setTabNonce((n) => n + 1);
   }, []);
   // Signature of the last query each query-backed tab issued, so entering a tab
   // fetches exactly once. Without it the effect would re-fire on its own response:
@@ -3313,6 +3360,7 @@ function App() {
   // the table sits beside a "showing 50 of 0" notice forever.
   const historyReqRef = useRef(null);
   const allEventsReqRef = useRef(null);
+  const stormReqRef = useRef(null);
   // Collapsed by default on a narrow window: the board is the point, and a nav rail
   // eating 200px of a laptop screen to show two items is a bad trade.
   const [navOpen, setNavOpen] = useState(() => readPref(NAV_KEY, '1') !== '0');
@@ -3355,6 +3403,11 @@ function App() {
     widthOf: historyWidthOf,
     beginResize: beginHistoryResize,
   } = useColumnWidths('history', HISTORY_COLS, HISTORY_DEFAULT_W);
+
+  const {
+    widthOf: stormWidthOf,
+    beginResize: beginStormResize,
+  } = useColumnWidths('storm', STORM_COLS, STORM_DEFAULT_W);
 
   // All Events filter. The page is bounded, so filtering client-side keeps typing
   // instant.
@@ -3433,6 +3486,19 @@ function App() {
     allEventsReqRef.current = sig;
     loadAllEvents(allEvents.range);
   }, [tab, tabNonce, status, allEvents.range, loadAllEvents]);
+
+  // Event Storm is fetched when the tab is selected and on a re-click, like History.
+  useEffect(() => {
+    if (tab !== 'storm') {
+      stormReqRef.current = null;
+      return;
+    }
+    if (status !== 'connected') return;
+    const sig = `${status}|${tabNonce}`;
+    if (stormReqRef.current === sig) return;
+    stormReqRef.current = sig;
+    loadStormEvents();
+  }, [tab, tabNonce, status, loadStormEvents]);
 
   // History is fetched every time the tab is SELECTED, not just the first time.
   //
@@ -3680,6 +3746,7 @@ function App() {
                 allEvents: allEvents.total === null
                   ? allEvents.events.length
                   : allEvents.total + (allEvents.windowAdded ?? 0),
+                storm: storm.events.length,
               });
               return (
                 <Tab
@@ -4302,6 +4369,92 @@ function App() {
                     />
                   );
                 })}
+              />
+            </PaneBoundary>
+          </Box>
+        )}
+      </Box>
+      ) : null}
+
+      {tab === 'storm' ? (
+      <Box role="tabpanel" id="panel-storm" aria-labelledby="tab-storm"
+           sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                 p: 2, pt: 1.5 }}>
+        <Stack direction="row" spacing={1}
+               sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
+          <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 auto' }}>
+            Breaching (device, event key) pairs shed by the http-ingress, newest first.
+            A breach is more than the configured limit within the configured window for
+            one pair.
+          </Typography>
+          <Tooltip title={storm.loading ? 'Loading…' : 'Re-read storm events'}>
+            <span style={{ display: 'flex', alignItems: 'center' }}>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={storm.loading
+                  ? <CircularProgress size={14} />
+                  : <RefreshIcon />}
+                onClick={() => loadStormEvents()}
+                disabled={storm.loading}
+                aria-label="Reload storm events"
+                sx={{ flex: '0 0 auto', whiteSpace: 'nowrap' }}
+              >
+                Refresh
+              </Button>
+            </span>
+          </Tooltip>
+        </Stack>
+
+        {storm.error ? (
+          <MuiAlert severity="error">Storm events failed: {storm.error}</MuiAlert>
+        ) : storm.loading && storm.events.length === 0 ? (
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', p: 2 }}>
+            <CircularProgress size={16} />
+            <Typography variant="body2" color="text.secondary">Loading…</Typography>
+          </Stack>
+        ) : storm.events.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            No storm breaches recorded.
+          </Typography>
+        ) : (
+          <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <PaneBoundary name="Event Storm">
+              <ScrollTable
+                cols={(
+                  <>
+                    {STORM_COLS.map((c, i) => (
+                      <col key={c} style={{ width: `${stormWidthOf(i)}px` }} />
+                    ))}
+                    <col />
+                  </>
+                )}
+                head={(
+                  <>
+                    {STORM_COLS.map((label, i) => (
+                      <ResizableTh
+                        key={label}
+                        index={i}
+                        width={stormWidthOf(i)}
+                        onBegin={beginStormResize}
+                      >
+                        {label}
+                      </ResizableTh>
+                    ))}
+                    <th />
+                  </>
+                )}
+                rows={storm.events.map((r) => (
+                  <tr key={r.hash || `${r.device}|${r.eventKey}`} className="row-critical">
+                    <td className="mono nowrap">{r.device || '—'}</td>
+                    <td className="mono nowrap">{r.eventKey || '—'}</td>
+                    <td className="mono nowrap">{r.limit} / {r.windowMs} ms</td>
+                    <td className="num">{r.peak}</td>
+                    <td className="num">{r.shed}</td>
+                    <td className="mono nowrap">{formatClock(r.lastBreachAt)}</td>
+                    <td />
+                  </tr>
+                ))}
               />
             </PaneBoundary>
           </Box>

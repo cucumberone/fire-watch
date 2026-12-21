@@ -97,6 +97,10 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
 - **Fails open**: if the counter check itself cannot reach Valkey, events are
   allowed; the append that follows answers 503 if Valkey is really down.
 - `fw_ingress_shed_total` is exported on `/metrics`; each shed logs `storm shed`.
+- Each shed also writes/updates `storm:rec:<hash>` (`device`, `eventKey`, `peak`,
+  `limit`, `windowMs`, `shed`, `lastBreachAt`) with `FW_STORM_RECORD_TTL_MS` TTL
+  (default 1 h). The board's **Event Storm** tab reads those records via the
+  gateway `op: stormEvents`; only breaching pairs ever have a record.
 - Disable with `FW_STORM_ENABLED=false`.
 
 ## 6. Finding the master, readiness
@@ -122,6 +126,7 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_STORM_ENABLED` | `true` | per-event-key storm protection |
 | `FW_STORM_MAX_PER_WINDOW` | `100` | events of one `(EVT_EventKey, EVT_Device)` pair allowed per window |
 | `FW_STORM_WINDOW_MS` | `1000` | storm window length |
+| `FW_STORM_RECORD_TTL_MS` | `3600000` | how long a breach record stays in the Event Storm tab |
 | `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
 | `SENTINELS` | — | `host:port` list of the Sentinels |

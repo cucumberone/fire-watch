@@ -3204,6 +3204,14 @@ function App() {
     () => filterEvents(allEvents.events, eventFilter, eventSeverity),
     [allEvents.events, eventFilter, eventSeverity],
   );
+  // Row lookup by render key. Built ONCE per list change so the context-menu
+  // selection math (which used `allEventRows.find(...)` per row) is O(n) per
+  // render instead of O(n^2) — the cause of a right-click lag on 300-400 rows.
+  const allEventByKey = useMemo(() => {
+    const m = new Map();
+    for (const e of allEventRows) m.set(allEventRowKey(e), e);
+    return m;
+  }, [allEventRows]);
   // Options come from the DATA, not a fixed list of eight severities: a window that
   // holds two events should not offer six options that match nothing.
   const eventSeverityOptions = useMemo(
@@ -3306,10 +3314,15 @@ function App() {
     // measured (see the clamp effect in RecordInspector). The size lives in the
     // stylesheet ONLY: duplicating 620x560 here meant two places to keep in sync,
     // and a stale copy silently pushed the menu off-screen.
+    //
+    // `actions` as a factory: building the action list (and its labels) eagerly for
+    // every row on every render was O(n) allocations per render, and on a
+    // multi-row selection the labels depend on the selection size. Passing a
+    // callback lets the menu compute them once, when it actually opens.
     setInspector({
       record,
       title,
-      actions,
+      actions: typeof actions === 'function' ? actions() : actions,
       journal: journalKey
         ? {
           key: journalKey,
@@ -3987,47 +4000,6 @@ function App() {
                   // entry cannot describe different records.
                   const rowKey = allEventRowKey(e);
                   const isSelected = eventsSel.selected.has(rowKey);
-                  // Right-clicking inside a multi-row selection acts on the whole
-                  // selection: otherwise the menu would contradict what the board
-                  // shows as selected. Outside it, the menu targets that row alone.
-                  const targets = isSelected && eventsSel.liveKeys.length > 1
-                    ? eventsSel.liveKeys
-                    : [rowKey];
-                  // A record key, NOT a message id.
-                  //
-                  // `op: delete` addresses `event:<key>` — one record per
-                  // CONDITION — so the gateway validates the id as a 32-hex record
-                  // key and rejects anything else with `bad_id`. A live row carries
-                  // BOTH: `id` is the message id the producer sent and `key` is the
-                  // record. Forwarding `id` therefore failed for every row that had
-                  // not been re-read from a query, which is every row in a session
-                  // that started from the live tail.
-                  //
-                  // Falling back to `id` keeps a row from an older worker (no `key`
-                  // field) from becoming undeletable.
-                  const ids = targets
-                    .map((k) => {
-                      const row = allEventRows.find((x) => allEventRowKey(x) === k);
-                      return row?.key ?? row?.id;
-                    })
-                    .filter(Boolean);
-                  // Events selected -> the distinct alerts they belong to.
-                  //
-                  // One RECORD per condition; several rows can share one, which is
-                  // exactly what content dedup records. So a selection of 6 events can
-                  // legitimately touch 4 alerts, and the two menu items then quote
-                  // different numbers. That is correct and it looked like a bug, so the
-                  // Close label now states the collapse explicitly rather than leaving
-                  // the operator to reconcile two counts.
-                  const selectedEvents = targets
-                    .map((k) => allEventRows.find((x) => allEventRowKey(x) === k))
-                    .filter(Boolean);
-                  const alertKeys = [...new Set(
-                    selectedEvents
-                      .map((x) => x.key)
-                      .filter(Boolean),
-                  )];
-                  const collapsing = targets.length > alertKeys.length;
                   // Fill the alert-derived columns from the client's OWN alert map
                   // when the row came from a live frame rather than a query.
                   //
@@ -4060,59 +4032,100 @@ function App() {
                       onSelect={(ev) => eventsSel.selectRow(rowKey, ev)}
                       cols={eventColumns}
                       showCount
-                      onContextMenu={(ev) => openInspector(
-                        ev,
-                        e.wire ?? e,
-                        // State BOTH counts when they differ. "6 events" alone invites
-                        // the reader to expect 6 of everything; the menu then quotes 4
-                        // for Close and looks broken.
-                        targets.length > 1
-                          ? (collapsing
-                            ? `${targets.length} events · ${alertKeys.length} alerts`
-                            : `${targets.length} events`)
-                          : `${e.source} · ${e.type}`,
-                        [
-                          {
-                            // Close the ALERT this event belongs to. Offered here because
-                            // the operator is looking at an arrival and may be concluding
-                            // the incident from it — forcing a tab switch to Open alerts to
-                            // act on the same record is friction for no reason.
-                            //
-                            // The key is the PAIR, so a multi-row selection collapses to the
-                            // distinct alerts it touches: closing the same alert twice is one
-                            // close, and the label reports the deduplicated count so the
-                            // operator is not told they are closing five when they are
-                            // closing two.
-                            label: alertKeys.length > 1
-                              ? (collapsing
-                                ? `Close ${alertKeys.length} alerts (${targets.length} events)`
-                                : `Close ${alertKeys.length} alerts`)
-                              : 'Close alert',
-                            disabled: alertKeys.length === 0,
-                            title: collapsing
-                              ? `These ${targets.length} events belong to ${alertKeys.length} alert(s); one close per alert. Closing is not deleting — the events stay.`
-                              : 'Retire the alert these events belong to. Same end state as a CLOSE event from the source',
-                            run: () => bulk('close', alertKeys),
-                          },
-                          {
-                            label: ids.length > 1
-                              ? `Delete ${ids.length} events`
-                              : 'Delete event',
-                            disabled: ids.length === 0,
-                            title: ids.length > 1
-                              ? `Permanently delete these ${ids.length} event records. One per event, because a record IS an event — unlike Close, which acts on the alert.`
-                              : `Permanently delete event ${e.id}`,
-                            run: () => deleteEvents(ids),
-                            danger: true,
-                          },
-                        ],
-                        // One journal per incident, so a multi-row selection has no
-                        // single key to open. Silently picking the first would hide
-                        // the others.
-                        targets.length === 1 && e.key
-                          ? e.key
-                          : null,
-                      )}
+                      onContextMenu={(ev) => {
+                        // Selection math runs HERE, on right-click, not during the
+                        // render of every row. It used to run per row on EVERY render
+                        // (with a linear `find` inside), which made selecting or
+                        // right-clicking a few hundred rows slow.
+                        const targets = isSelected && eventsSel.liveKeys.length > 1
+                          ? eventsSel.liveKeys
+                          : [rowKey];
+                        // A record key, NOT a message id.
+                        //
+                        // `op: delete` addresses `event:<key>` — one record per
+                        // CONDITION — so the gateway validates the id as a 32-hex record
+                        // key and rejects anything else with `bad_id`. A live row carries
+                        // BOTH: `id` is the message id the producer sent and `key` is the
+                        // record. Forwarding `id` therefore failed for every row that had
+                        // not been re-read from a query, which is every row in a session
+                        // that started from the live tail.
+                        //
+                        // Falling back to `id` keeps a row from an older worker (no `key`
+                        // field) from becoming undeletable.
+                        const selectedEvents = targets
+                          .map((k) => allEventByKey.get(k))
+                          .filter(Boolean);
+                        const ids = selectedEvents
+                          .map((row) => row.key ?? row.id)
+                          .filter(Boolean);
+                        // Events selected -> the distinct alerts they belong to.
+                        //
+                        // One RECORD per condition; several rows can share one, which is
+                        // exactly what content dedup records. So a selection of 6 events can
+                        // legitimately touch 4 alerts, and the two menu items then quote
+                        // different numbers. That is correct and it looked like a bug, so the
+                        // Close label now states the collapse explicitly rather than leaving
+                        // the operator to reconcile two counts.
+                        const alertKeys = [...new Set(
+                          selectedEvents
+                            .map((x) => x.key)
+                            .filter(Boolean),
+                        )];
+                        const collapsing = targets.length > alertKeys.length;
+                        openInspector(
+                          ev,
+                          e.wire ?? e,
+                          // State BOTH counts when they differ. "6 events" alone invites
+                          // the reader to expect 6 of everything; the menu then quotes 4
+                          // for Close and looks broken.
+                          targets.length > 1
+                            ? (collapsing
+                              ? `${targets.length} events · ${alertKeys.length} alerts`
+                              : `${targets.length} events`)
+                            : `${e.source} · ${e.type}`,
+                          () => [
+                            {
+                              // Close the ALERT this event belongs to. Offered here because
+                              // the operator is looking at an arrival and may be concluding
+                              // the incident from it — forcing a tab switch to Open alerts to
+                              // act on the same record is friction for no reason.
+                              //
+                              // The key is the PAIR, so a multi-row selection collapses to the
+                              // distinct alerts it touches: closing the same alert twice is one
+                              // close, and the label reports the deduplicated count so the
+                              // operator is not told they are closing five when they are
+                              // closing two.
+                              label: alertKeys.length > 1
+                                ? (collapsing
+                                  ? `Close ${alertKeys.length} alerts (${targets.length} events)`
+                                  : `Close ${alertKeys.length} alerts`)
+                                : 'Close alert',
+                              disabled: alertKeys.length === 0,
+                              title: collapsing
+                                ? `These ${targets.length} events belong to ${alertKeys.length} alert(s); one close per alert. Closing is not deleting — the events stay.`
+                                : 'Retire the alert these events belong to. Same end state as a CLOSE event from the source',
+                              run: () => bulk('close', alertKeys),
+                            },
+                            {
+                              label: ids.length > 1
+                                ? `Delete ${ids.length} events`
+                                : 'Delete event',
+                              disabled: ids.length === 0,
+                              title: ids.length > 1
+                                ? `Permanently delete these ${ids.length} event records. One per event, because a record IS an event — unlike Close, which acts on the alert.`
+                                : `Permanently delete event ${e.id}`,
+                              run: () => deleteEvents(ids),
+                              danger: true,
+                            },
+                          ],
+                          // One journal per incident, so a multi-row selection has no
+                          // single key to open. Silently picking the first would hide
+                          // the others.
+                          targets.length === 1 && e.key
+                            ? e.key
+                            : null,
+                        );
+                      }}
                     />
                   );
                 })}

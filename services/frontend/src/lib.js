@@ -161,6 +161,33 @@ export const SEVERITY_COLOR_KEYS = SEVERITY_COLOR_DEFAULTS.map((c) => c.key);
 export const DEFAULT_EVENT_TTL_DAYS = 7;
 export const DEFAULT_HISTORY_RETENTION_DAYS = 365;
 
+export const STORM_CONFIG_DEFAULTS = {
+  enabled: true,
+  maxPerWindow: 100,
+  windowMs: 1000,
+  recordTtlMs: 3600000,
+};
+export const STORM_CONFIG_LIMITS = {
+  maxPerWindow: { min: 1, max: 1000000 },
+  windowMs: { min: 100, max: 3600000 },
+  recordTtlMs: { min: 1000, max: 604800000 },
+};
+
+export function isValidStormConfigValue(field, value) {
+  const limit = STORM_CONFIG_LIMITS[field];
+  return Boolean(limit) && Number.isSafeInteger(value) && value >= limit.min && value <= limit.max;
+}
+
+export function mergeStormConfig(stored) {
+  const out = { ...STORM_CONFIG_DEFAULTS };
+  if (!stored || typeof stored !== 'object') return out;
+  if (typeof stored.enabled === 'boolean') out.enabled = stored.enabled;
+  for (const field of ['maxPerWindow', 'windowMs', 'recordTtlMs']) {
+    if (isValidStormConfigValue(field, stored[field])) out[field] = stored[field];
+  }
+  return out;
+}
+
 export function isValidEventTtlDays(days) {
   return Number.isSafeInteger(days)
     && days > 0

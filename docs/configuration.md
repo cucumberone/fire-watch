@@ -1,6 +1,6 @@
 # Configuration
 
-The five configuration pages, reached from the **Configuration** submenu in the left navigation rail:
+The six configuration pages, reached from the **Configuration** submenu in the left navigation rail:
 
 1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
    shown in the GUI.
@@ -10,6 +10,8 @@ The five configuration pages, reached from the **Configuration** submenu in the 
 4. **Event retention** — the shared TTL for event-record keys, entered in days.
 5. **History retention** — PostgreSQL delivery-history retention, entered in days
    (default 365). The nightly retention job deletes older history rows.
+6. **Event Storm** — per-`(EVT_Device, EVT_EventKey)` storm protection settings used
+   by the HTTP ingress.
 
 **Visibility is NOT here.** Which columns an operator sees is a per-browser setting,
 chosen from the **column picker** in the header (§10.1) and stored in
@@ -445,9 +447,34 @@ The setting is broadcast on `fw:ch:alerts` after a durable write. If the gateway
 cannot read or write it, the history retention request returns an error; the form
 keeps its draft for retry.
 
+## 13.3 Event Storm
+
+The sixth Configuration page controls the HTTP ingress's per-`(EVT_Device,
+EVT_EventKey)` storm protection. The ingress reads the stored row on its schema
+poll (`FW_SCHEMA_POLL_MS`), so a save applies without a redeploy.
+
+| | |
+|---|---|
+| Storage | PostgreSQL `configuration.storm` row `id=1` |
+| `enabled` | whether storm protection is active |
+| `max_per_window` | event budget per pair per window |
+| `window_ms` | fixed window length in milliseconds |
+| `record_ttl_ms` | how long a breach record stays in the Event Storm tab |
+| Who writes | the gateway (`op: setStormConfig`) |
+| Who reads | the HTTP ingress on its poll; the gateway and frontend |
+
+```json
+{"op":"stormConfig"}
+{"op":"setStormConfig","enabled":true,"maxPerWindow":100,"windowMs":1000,"recordTtlMs":3600000,"by":"gunnar"}
+```
+
+The defaults (`enabled=true`, `maxPerWindow=100`, `windowMs=1000`,
+`recordTtlMs=3600000`) match the old ingress environment variables. The setting is
+broadcast on `fw:ch:alerts` after a durable write.
+
 ## 14. Storage schema
 
-All five configuration pages live in the PostgreSQL `configuration` schema:
+All six configuration pages live in the PostgreSQL `configuration` schema:
 
 | Table | Contents |
 |---|---|
@@ -455,11 +482,12 @@ All five configuration pages live in the PostgreSQL `configuration` schema:
 | `configuration.severity_colors` | Severity colours: `severity` → `color` |
 | `configuration.ingest_schema` | Ingest schema: one row `id=1` with `schema` JSONB and `identifier_keys` JSONB |
 | `configuration.retention` | Event TTL (`event_ttl_days`) and history retention (`history_ttl_days`), one row `id=1` |
+| `configuration.storm` | Event Storm protection settings, one row `id=1` |
 | `configuration.migrations` | One-time legacy migration ledger |
 
-The gateway is the only writer; the HTTP ingress reads `ingest_schema` on a poll and
-the worker and nightly retention job read `configuration.retention`. Every row
-persists in the PostgreSQL data volume.
+The gateway is the only writer; the HTTP ingress reads `ingest_schema` and `storm` on
+a poll and the worker and nightly retention job read `configuration.retention`. Every
+row persists in the PostgreSQL data volume.
 
 ## 15. Migration from Valkey and `history_settings`
 

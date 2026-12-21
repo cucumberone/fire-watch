@@ -13,13 +13,6 @@ function int(name, fallback) {
   if (!Number.isInteger(n) || n < 0) throw new Error(`invalid integer for ${name}: ${raw}`);
   return n;
 }
-function bool(name, fallback) {
-  const raw = optional(name, fallback ? 'true' : 'false').toLowerCase();
-  if (raw === 'true' || raw === '1') return true;
-  if (raw === 'false' || raw === '0') return false;
-  throw new Error(`invalid boolean for ${name}: ${raw}`);
-}
-
 export function loadConfig() {
   return {
     // ---- upstream of us: an external nginx speaking plain HTTP
@@ -62,15 +55,6 @@ export function loadConfig() {
     waitReplicas: int('FW_WAIT_REPLICAS', 1),
     // Bounded so one request cannot flood the stream.
     maxBatch: int('FW_MAX_BATCH', 500),
-
-    // ---- per-event-key storm protection (services/http-ingress/src/storm.js).
-    // One event key may fire at most this many events per window across all
-    // ingress replicas. Exceeding it answers 429 with Retry-After; the window is
-    // a fixed window in Valkey so the replicas share one budget.
-    stormEnabled: bool('FW_STORM_ENABLED', true),
-    stormMaxPerWindow: int('FW_STORM_MAX_PER_WINDOW', 100),
-    stormWindowMs: int('FW_STORM_WINDOW_MS', 1000),
-    stormRecordTtlMs: int('FW_STORM_RECORD_TTL_MS', 3600000),
 
     logLevel: optional('FW_LOG_LEVEL', 'info'),
   };

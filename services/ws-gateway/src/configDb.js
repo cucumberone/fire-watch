@@ -7,6 +7,7 @@
  *   configuration.severity_colors   severity -> hex colour
  *   configuration.ingest_schema     live ingest contract + identifier keys
  *   configuration.retention         event TTL days + history retention days
+ *   configuration.storm             Event Storm protection settings
  *
  * The gateway is the only writer; the worker and ingress read the same tables.
  */
@@ -41,6 +42,15 @@ CREATE TABLE IF NOT EXISTS configuration.retention (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO configuration.retention (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS configuration.storm (
+  id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  enabled boolean NOT NULL DEFAULT true,
+  max_per_window integer NOT NULL DEFAULT 100 CHECK (max_per_window > 0),
+  window_ms integer NOT NULL DEFAULT 1000 CHECK (window_ms > 0),
+  record_ttl_ms integer NOT NULL DEFAULT 3600000 CHECK (record_ttl_ms > 0),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO configuration.storm (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS configuration.migrations (
   name text PRIMARY KEY,
   applied_at timestamptz NOT NULL DEFAULT now()
@@ -49,6 +59,12 @@ CREATE TABLE IF NOT EXISTS configuration.migrations (
 
 const DEFAULT_EVENT_TTL_DAYS = 7;
 const DEFAULT_HISTORY_TTL_DAYS = 365;
+export const DEFAULT_STORM_CONFIG = {
+  enabled: true,
+  maxPerWindow: 100,
+  windowMs: 1000,
+  recordTtlMs: 3600000,
+};
 
 export class ConfigDb {
   constructor(cfg, log, pool = null) {
@@ -214,6 +230,34 @@ export class ConfigDb {
     await this.pool.query(
       `UPDATE configuration.retention SET history_ttl_days = $1, updated_at = now() WHERE id = 1`,
       [days],
+    );
+    return true;
+  }
+
+  async readStormConfig() {
+    await this.ensureSchema();
+    const res = await this.pool.query(
+      `SELECT enabled, max_per_window, window_ms, record_ttl_ms
+         FROM configuration.storm WHERE id = 1`,
+    );
+    if (res.rows.length === 0) return { ...DEFAULT_STORM_CONFIG };
+    const row = res.rows[0];
+    return {
+      enabled: Boolean(row.enabled),
+      maxPerWindow: Number(row.max_per_window),
+      windowMs: Number(row.window_ms),
+      recordTtlMs: Number(row.record_ttl_ms),
+    };
+  }
+
+  async writeStormConfig(config) {
+    await this.ensureSchema();
+    await this.pool.query(
+      `UPDATE configuration.storm
+          SET enabled = $1, max_per_window = $2, window_ms = $3,
+              record_ttl_ms = $4, updated_at = now()
+        WHERE id = 1`,
+      [Boolean(config.enabled), config.maxPerWindow, config.windowMs, config.recordTtlMs],
     );
     return true;
   }

@@ -11,6 +11,7 @@ function fakePg({ historySettings = null } = {}) {
     colors: new Map(),
     ingest: null,
     retention: { event_ttl_days: 7, history_ttl_days: 365 },
+    storm: { enabled: true, max_per_window: 100, window_ms: 1000, record_ttl_ms: 3600000 },
     migrations: new Set(),
     historySettings,
     droppedHistorySettings: false,
@@ -77,6 +78,17 @@ function fakePg({ historySettings = null } = {}) {
       return { rows: [] };
     }
 
+    if (q.includes('SELECT enabled, max_per_window, window_ms, record_ttl_ms FROM configuration.storm')) {
+      return { rows: [state.storm] };
+    }
+    if (q.startsWith('UPDATE configuration.storm')) {
+      state.storm = {
+        enabled: params[0], max_per_window: params[1],
+        window_ms: params[2], record_ttl_ms: params[3],
+      };
+      return { rows: [] };
+    }
+
     if (q.includes("to_regclass('public.history_settings')")) {
       return { rows: [{ name: state.historySettings ? 'history_settings' : null }] };
     }
@@ -130,10 +142,11 @@ function legacyFrom(state) {
 }
 
 test('configuration schema defines all four tables plus the migration ledger', () => {
-  for (const table of ['columns', 'severity_colors', 'ingest_schema', 'retention', 'migrations']) {
+  for (const table of ['columns', 'severity_colors', 'ingest_schema', 'retention', 'storm', 'migrations']) {
     assert.match(CONFIG_SCHEMA_SQL, new RegExp(`configuration\\.${table}`));
   }
   assert.match(CONFIG_SCHEMA_SQL, /INSERT INTO configuration\.retention \(id\) VALUES \(1\) ON CONFLICT/);
+  assert.match(CONFIG_SCHEMA_SQL, /INSERT INTO configuration\.storm \(id\) VALUES \(1\) ON CONFLICT/);
 });
 
 test('columns are replaced in one transaction and read back as a map', async () => {
@@ -164,6 +177,18 @@ test('the ingest schema round-trips as JSONB', async () => {
   const schema = { type: 'object', properties: { EVT_Device: { type: 'string' } }, required: ['EVT_Device'] };
   await db.writeIngestSchema({ schema, identifierKeys: ['EVT_Device'] });
   assert.deepEqual(await db.readIngestSchema(), { schema, identifierKeys: ['EVT_Device'] });
+});
+
+test('storm config defaults exist and updates round-trip', async () => {
+  const { pool } = fakePg();
+  const db = new ConfigDb(cfg, log, pool);
+  assert.deepEqual(await db.readStormConfig(), {
+    enabled: true, maxPerWindow: 100, windowMs: 1000, recordTtlMs: 3600000,
+  });
+  await db.writeStormConfig({ enabled: false, maxPerWindow: 250, windowMs: 500, recordTtlMs: 60000 });
+  assert.deepEqual(await db.readStormConfig(), {
+    enabled: false, maxPerWindow: 250, windowMs: 500, recordTtlMs: 60000,
+  });
 });
 
 test('retention defaults exist and both values update independently', async () => {

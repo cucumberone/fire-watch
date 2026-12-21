@@ -120,8 +120,9 @@ Rules:
 | `configuration.ingest_schema` | PostgreSQL table | Live ingest contract (`schema`, `identifier_keys`) | none |
 | `configuration.severity_colors` | PostgreSQL table | Severity palette (badge/row colours) | none |
 | `configuration.retention` | PostgreSQL table | Event-record TTL days + history retention days | none |
-| `storm:<hash>` | string | Per-(device, eventKey) fixed-window counter | `FW_STORM_WINDOW_MS` |
-| `storm:rec:<hash>` | hash | Event Storm breach record | `FW_STORM_RECORD_TTL_MS` |
+| `configuration.storm` | PostgreSQL table | Event Storm protection settings (`enabled`, `max_per_window`, `window_ms`, `record_ttl_ms`) | none |
+| `storm:<hash>` | string | Per-(device, eventKey) fixed-window counter | `configuration.storm.window_ms` |
+| `storm:rec:<hash>` | hash | Event Storm breach record | `configuration.storm.record_ttl_ms` |
 | `fw:stream:ingest` | stream + group `workers` | Ingest queue: entries in flight between XADD and the worker's XACK+XDEL | none; entries are deleted after the fold write, never trimmed |
 | `fw:stream:dlq` | stream | Entries that can never succeed | none; operator inspects and deletes |
 | `fw:ch:events` | pub/sub channel | Live event fan-out to gateways | n/a |

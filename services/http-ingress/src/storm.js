@@ -6,6 +6,9 @@
  * normal rate. Without a cap it fills the Valkey ingest stream, the workers and
  * the history trail, and every replica of the ingress sees a different slice.
  *
+ * The settings are read from PostgreSQL `configuration.storm` by `SchemaSource`
+ * and passed in as the current storm configuration object.
+ *
  * The budget is therefore SHARED: a fixed-window counter in Valkey, keyed by the
  * (device, event key) pair. All three ingress replicas increment the same
  * counter, and the window self-expires. One Lua call per distinct pair in the
@@ -20,6 +23,13 @@
 import { createHash } from 'node:crypto';
 
 const SEP = '\u001f';
+
+export const STORM_DEFAULTS = {
+  enabled: true,
+  maxPerWindow: 100,
+  windowMs: 1000,
+  recordTtlMs: 3600000,
+};
 
 /** Hash the (device, event key) pair into the counter key. */
 export function stormKey(device, eventKey) {
@@ -61,13 +71,13 @@ export function stormCounts(events) {
  * (the append that follows will fail with 503 if Valkey is truly down). Storm
  * protection must never be the reason a legitimate event is lost.
  */
-export async function checkStorm(events, cfg, valkey, log) {
-  if (!cfg.stormEnabled) return { allowed: true };
+export async function checkStorm(events, config, valkey, log) {
+  if (!config || !config.enabled) return { allowed: true };
   const counts = stormCounts(events);
   if (counts.size === 0) return { allowed: true };
 
-  const windowMs = cfg.stormWindowMs;
-  const limit = cfg.stormMaxPerWindow;
+  const windowMs = config.windowMs;
+  const limit = config.maxPerWindow;
   const script = `
     local n = redis.call('INCRBY', KEYS[1], ARGV[1])
     if n == tonumber(ARGV[1]) then
@@ -84,7 +94,7 @@ export async function checkStorm(events, cfg, valkey, log) {
       if (n > limit) {
         const retryAfterSec = Math.max(1, Math.ceil(windowMs / 1000));
         log.warn('storm shed', { device, eventKey, count, total: n, limit, windowMs });
-        await recordBreach(device, eventKey, n, count, limit, windowMs, cfg, valkey, log);
+        await recordBreach(device, eventKey, n, count, limit, windowMs, config, valkey, log);
         return { allowed: false, device, eventKey, retryAfterSec };
       }
     } catch (err) {
@@ -99,12 +109,12 @@ export async function checkStorm(events, cfg, valkey, log) {
  *
  * Written only on a breach, so normal traffic writes nothing. The record keeps the
  * configured limit/window, the observed peak and the shed count; the TTL is
- * `FW_STORM_RECORD_TTL_MS` so a culprit stays visible briefly after the storm.
- * Best-effort: a failed record must not turn a shed into an accepted event.
+ * `configuration.storm.record_ttl_ms` so a culprit stays visible briefly after the
+ * storm. Best-effort: a failed record must not turn a shed into an accepted event.
  */
-async function recordBreach(device, eventKey, peak, shed, limit, windowMs, cfg, valkey, log) {
+async function recordBreach(device, eventKey, peak, shed, limit, windowMs, config, valkey, log) {
   const key = stormRecordKey(device, eventKey);
-  const ttlMs = cfg.stormRecordTtlMs;
+  const ttlMs = config.recordTtlMs;
   const script = `
     local cur = tonumber(redis.call('HGET', KEYS[1], 'peak') or '0')
     if tonumber(ARGV[1]) > cur then cur = tonumber(ARGV[1]) end

@@ -26,6 +26,7 @@ import {
   Timer as TimerIcon,
   ViewColumn as ViewColumnIcon,
   Settings as SettingsIcon,
+  ReportProblem as ReportProblemIcon,
 } from '@mui/icons-material';
 import {
   resolveWsUrl,
@@ -72,6 +73,10 @@ import {
   DEFAULT_EVENT_TTL_DAYS,
   DEFAULT_HISTORY_RETENTION_DAYS,
   isValidEventTtlDays,
+  STORM_CONFIG_DEFAULTS,
+  STORM_CONFIG_LIMITS,
+  isValidStormConfigValue,
+  mergeStormConfig,
 } from './lib.js';
 
 const EVENT_LIMIT = 500;
@@ -797,6 +802,7 @@ function useSocket(config) {
   const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
   const [eventTtlDays, setEventTtlDays] = useState(DEFAULT_EVENT_TTL_DAYS);
   const [historyRetentionDays, setHistoryRetentionDays] = useState(DEFAULT_HISTORY_RETENTION_DAYS);
+  const [stormConfig, setStormConfig] = useState(() => ({ ...STORM_CONFIG_DEFAULTS }));
   // The GLOBAL ingest contract: which `EVT_*` keys the ingress accepts, and which
   // of them mint an identity when `EVT_Identifier` is blank.
   //
@@ -1293,6 +1299,10 @@ function useSocket(config) {
       if (isValidEventTtlDays(frame.days)) setHistoryRetentionDays(frame.days);
       return;
     }
+    if (frame.op === 'stormConfig') {
+      setStormConfig(mergeStormConfig(frame));
+      return;
+    }
     if (frame.op === 'ingestSchema') {
       // The live contract. NOT merged onto any default here: the document IS the
       // schema, so merging would resurrect a key the operator removed and the
@@ -1515,6 +1525,7 @@ function useSocket(config) {
       ws.send(JSON.stringify({ op: 'severityColors' }));
       ws.send(JSON.stringify({ op: 'eventTtl' }));
       ws.send(JSON.stringify({ op: 'historyRetention' }));
+      ws.send(JSON.stringify({ op: 'stormConfig' }));
 
       // Same for the ingest contract: an operator may have added a key, and a
       // disconnected tab would otherwise keep showing the old one.
@@ -1895,6 +1906,16 @@ function useSocket(config) {
     return true;
   }, []);
 
+  const saveStormConfig = useCallback((next, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — Event Storm configuration not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setStormConfig', ...next, by }));
+    return true;
+  }, []);
+
   /**
    * Read the live ingest contract.
    *
@@ -1969,6 +1990,7 @@ function useSocket(config) {
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
     historyRetentionDays, saveHistoryRetention,
+    stormConfig, saveStormConfig,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -2752,6 +2774,7 @@ const CONFIG_NAV_ITEMS = [
   ['colors', 'Severity colours', PaletteIcon],
   ['retention', 'Event retention', TimerIcon],
   ['history-retention', 'History retention', TimerIcon],
+  ['storm-config', 'Event Storm', ReportProblemIcon],
 ];
 
 /**
@@ -3171,6 +3194,130 @@ function EventTtlPanel({ days, onSave, operatorName, title = 'Event retention', 
   );
 }
 
+/**
+ * Configuration → Event Storm.
+ *
+ * Controls the shared per-(EVT_Device, EVT_EventKey) storm protection settings.
+ * The HTTP ingress reads the stored row from PostgreSQL on its polling interval,
+ * so a save applies without a redeploy. Editing is local until Save.
+ */
+function StormConfigPanel({ config, onSave, operatorName }) {
+  const server = mergeStormConfig(config);
+  const [enabled, setEnabled] = useState(server.enabled);
+  const [maxPerWindow, setMaxPerWindow] = useState(String(server.maxPerWindow));
+  const [windowMs, setWindowMs] = useState(String(server.windowMs));
+  const [recordTtlMs, setRecordTtlMs] = useState(String(server.recordTtlMs));
+
+  const serverJson = JSON.stringify(server);
+  useEffect(() => {
+    const next = mergeStormConfig(config);
+    setEnabled(next.enabled);
+    setMaxPerWindow(String(next.maxPerWindow));
+    setWindowMs(String(next.windowMs));
+    setRecordTtlMs(String(next.recordTtlMs));
+  }, [serverJson]);
+
+  const parse = (raw) => (/^\d+$/.test(raw.trim()) ? Number(raw) : NaN);
+  const draft = {
+    enabled,
+    maxPerWindow: parse(maxPerWindow),
+    windowMs: parse(windowMs),
+    recordTtlMs: parse(recordTtlMs),
+  };
+  const valid = typeof draft.enabled === 'boolean'
+    && isValidStormConfigValue('maxPerWindow', draft.maxPerWindow)
+    && isValidStormConfigValue('windowMs', draft.windowMs)
+    && isValidStormConfigValue('recordTtlMs', draft.recordTtlMs);
+  const dirty = enabled !== server.enabled
+    || maxPerWindow !== String(server.maxPerWindow)
+    || windowMs !== String(server.windowMs)
+    || recordTtlMs !== String(server.recordTtlMs);
+
+  const reset = () => {
+    setEnabled(server.enabled);
+    setMaxPerWindow(String(server.maxPerWindow));
+    setWindowMs(String(server.windowMs));
+    setRecordTtlMs(String(server.recordTtlMs));
+  };
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h2">Event Storm</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" size="small" disabled={!dirty} onClick={reset}>
+          Reset
+        </Button>
+        <Button variant="contained" size="small" disabled={!dirty || !valid}
+                onClick={() => { if (valid) onSave(draft, operatorName || undefined); }}>
+          Save for everyone
+        </Button>
+      </Stack>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 820 }}>
+        Per-(device, event key) storm protection at the HTTP ingress. The ingress re-reads
+        this configuration from PostgreSQL every few seconds, so a save applies without a
+        redeploy.
+      </Typography>
+
+      {dirty && !valid ? (
+        <MuiAlert severity="error" sx={{ mb: 1.5, maxWidth: 820 }}>
+          Enter whole numbers within the allowed ranges.
+        </MuiAlert>
+      ) : null}
+      {dirty && valid ? (
+        <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 820 }}>
+          Unsaved changes. Nothing is shared until you press Save.
+        </MuiAlert>
+      ) : null}
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: '220px 220px 220px', gap: 2,
+                 alignItems: 'center', maxWidth: 760 }}>
+        <Box component="label" sx={{ display: 'flex', alignItems: 'center', gap: 1,
+                                    gridColumn: '1 / -1' }}>
+          <Checkbox
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            inputProps={{ 'aria-label': 'Enable storm protection' }}
+          />
+          <Typography variant="body2">Enable storm protection</Typography>
+        </Box>
+
+        <TextField
+          type="number"
+          label="Max events per window"
+          value={maxPerWindow}
+          onChange={(e) => setMaxPerWindow(e.target.value)}
+          slotProps={{ htmlInput: { min: STORM_CONFIG_LIMITS.maxPerWindow.min,
+                                    max: STORM_CONFIG_LIMITS.maxPerWindow.max,
+                                    step: 1,
+                                    'aria-label': 'Max events per window' } }}
+        />
+        <TextField
+          type="number"
+          label="Window (ms)"
+          value={windowMs}
+          onChange={(e) => setWindowMs(e.target.value)}
+          slotProps={{ htmlInput: { min: STORM_CONFIG_LIMITS.windowMs.min,
+                                    max: STORM_CONFIG_LIMITS.windowMs.max,
+                                    step: 1,
+                                    'aria-label': 'Storm window in milliseconds' } }}
+        />
+        <TextField
+          type="number"
+          label="Breach record TTL (ms)"
+          value={recordTtlMs}
+          onChange={(e) => setRecordTtlMs(e.target.value)}
+          slotProps={{ htmlInput: { min: STORM_CONFIG_LIMITS.recordTtlMs.min,
+                                    max: STORM_CONFIG_LIMITS.recordTtlMs.max,
+                                    step: 1,
+                                    'aria-label': 'Breach record TTL in milliseconds' } }}
+        />
+      </Box>
+    </Box>
+  );
+}
+
 /** The payload of the colour form: `{SEVERITY: {color}}` for every row, cleaned. */
 function pickColors(map) {
   const out = {};
@@ -3473,6 +3620,7 @@ function App() {
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
     historyRetentionDays, saveHistoryRetention,
+    stormConfig, saveStormConfig,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -4057,6 +4205,17 @@ function App() {
             notice="The nightly retention job removes rows older than this value. The 100 MB history database evicts its oldest rows if it reaches capacity before retention expires."
             days={historyRetentionDays}
             onSave={saveHistoryRetention}
+            operatorName={operatorName}
+          />
+        </Box>
+      ) : null}
+
+      {area === 'storm-config' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <StormConfigPanel
+            config={stormConfig}
+            onSave={saveStormConfig}
             operatorName={operatorName}
           />
         </Box>

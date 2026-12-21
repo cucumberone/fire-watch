@@ -38,7 +38,7 @@ This is the whole design.
 | `404` | wrong path | not retry |
 | `405` | not POST | not retry |
 | `413` | body over `FW_MAX_BODY_BYTES` / batch over `FW_MAX_BATCH` | not retry |
-| `429` | `storm_shed`: one `(EVT_Device, EVT_EventKey)` pair exceeded `FW_STORM_MAX_PER_WINDOW` in `FW_STORM_WINDOW_MS` (§5.1) | retry after `Retry-After` — do **not** tight-loop or spread across ingress pods (the counter is shared) |
+| `429` | `storm_shed`: one `(EVT_Device, EVT_EventKey)` pair exceeded `configuration.storm.max_per_window` in `configuration.storm.window_ms` (§5.1) | retry after `Retry-After` — do **not** tight-loop or spread across ingress pods (the counter is shared) |
 | `503` | `store_unavailable`: Valkey unreachable, `NOREPLICAS`, or `WAIT` short | **retry** |
 
 A `202` is only sent after both steps in §3 succeeded.
@@ -90,7 +90,7 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
 
 - One Lua call per distinct pair in a request, so all three ingress replicas share
   one budget through the master.
-- Over `FW_STORM_MAX_PER_WINDOW` within `FW_STORM_WINDOW_MS` → **429 `storm_shed`**
+- Over `configuration.storm.max_per_window` within `configuration.storm.window_ms` → **429 `storm_shed`**
   with `Retry-After`. Because one batch is all-or-nothing, the whole request is shed
   when any pair in it breaches; it never becomes a stream entry, fold, history row
   or broadcast.
@@ -98,14 +98,14 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
   allowed; the append that follows answers 503 if Valkey is really down.
 - `fw_ingress_shed_total` is exported on `/metrics`; each shed logs `storm shed`.
 - Each shed also writes/updates `storm:rec:<hash>` (`device`, `eventKey`, `peak`,
-  `limit`, `windowMs`, `shed`, `lastBreachAt`) with `FW_STORM_RECORD_TTL_MS` TTL
+  `limit`, `windowMs`, `shed`, `lastBreachAt`) with `configuration.storm.record_ttl_ms` TTL
   (default 1 h). `peak` is the highest running counter value observed at a shed
   (it can exceed the limit); `shed` accumulates the number of events in shed
   requests; the TTL is refreshed on every breach. The board's **Event Storm** tab reads those records via the
   gateway `op: stormEvents`; only breaching pairs ever have a record. A breach can
   be dismissed from the tab (`op: dismissStorm`), which deletes the record and
   resets its window counter.
-- Disable with `FW_STORM_ENABLED=false`.
+- Disable with **Configuration → Event Storm** (`configuration.storm.enabled = false`); the ingress picks the change up on its `FW_SCHEMA_POLL_MS` poll.
 
 ## 6. Finding the master, readiness
 
@@ -127,10 +127,7 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_MAX_BODY_BYTES` | `2097152` | request size cap |
 | `FW_MAX_BATCH` | `500` | events per request |
 | `FW_CONFIRM_TIMEOUT_MS` | `10000` | `WAIT` timeout before answering 503 |
-| `FW_STORM_ENABLED` | `true` | per-`(EVT_Device, EVT_EventKey)` storm protection |
-| `FW_STORM_MAX_PER_WINDOW` | `100` | events of one `(EVT_Device, EVT_EventKey)` pair allowed per window |
-| `FW_STORM_WINDOW_MS` | `1000` | storm window length |
-| `FW_STORM_RECORD_TTL_MS` | `3600000` | how long a breach record stays in the Event Storm tab |
+| `configuration.storm` | `enabled=true`, `max_per_window=100`, `window_ms=1000`, `record_ttl_ms=3600000` | PostgreSQL configuration read by the ingress; set from **Configuration → Event Storm** |
 | `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
 | `SENTINELS` | — | `host:port` list of the Sentinels |

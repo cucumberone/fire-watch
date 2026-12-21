@@ -176,7 +176,8 @@ const server = http.createServer(async (req, res) => {
   // A rejected event never becomes a stream entry, a fold, a history row or a
   // broadcast, so the protection is at the only point that can keep the storm out
   // of the whole pipeline. 429 is retryable, like 503: nginx retries.
-  const storm = await checkStorm(events, cfg, valkey, log);
+  const stormConfig = schemaSource.getStorm();
+  const storm = await checkStorm(events, stormConfig, valkey, log);
   if (!storm.allowed) {
     shed += 1;
     res.setHeader('retry-after', String(storm.retryAfterSec));
@@ -184,7 +185,7 @@ const server = http.createServer(async (req, res) => {
       error: 'storm_shed',
       device: storm.device,
       eventKey: storm.eventKey,
-      message: `device ${storm.device} event key ${storm.eventKey} exceeds ${cfg.stormMaxPerWindow} events per ${cfg.stormWindowMs} ms`,
+      message: `device ${storm.device} event key ${storm.eventKey} exceeds ${stormConfig.maxPerWindow} events per ${stormConfig.windowMs} ms`,
     });
     return;
   }
@@ -253,6 +254,7 @@ async function main() {
     maxBatch: cfg.maxBatch,
     authEnabled: Boolean(cfg.ingestToken),
     contractDb: 'configuration.ingest_schema',
+    stormDb: 'configuration.storm',
   });
 
   server.listen(cfg.port, '0.0.0.0', () => {

@@ -42,7 +42,7 @@ This repo sets up an event server.
 - [Valkey](docs/valkey.md) — master + 2 replicas, `min-replicas-to-write 1`, AOF on every pod, the ingest stream, the `event:<key>` record model, the Lua fold, sizing
 - [Valkey Sentinel](docs/redis-sentinel.md) — failover, `sentinel-bridge`, split-brain walkthrough
 - [Persistence & Durability](docs/persistence-and-durability.md) — how "no data loss" is met (**read §3**)
-- [Configuration](docs/configuration.md) — the left nav and its pages: Data to columns (`configuration.columns`, locked core columns), Ingest schema (`configuration.ingest_schema`, operator-added keys, the identifier hash), Severity colours (`configuration.severity_colors`), Event retention (`configuration.retention.event_ttl_days`) and History retention (`configuration.retention.history_ttl_days`, default 365 days)
+- [Configuration](docs/configuration.md) — the left nav and its pages: Data to columns (`configuration.columns`, locked core columns), Ingest schema (`configuration.ingest_schema`, operator-added keys, the identifier hash), Severity colours (`configuration.severity_colors`), Event retention (`configuration.retention.event_ttl_days`) History retention (`configuration.retention.history_ttl_days`, default 365 days) and Event Storm protection (`configuration.storm`)
 - [History](docs/history.md) — the per-delivery audit trail: `hist:` + `idx:history`, 3-day retention, why it is written before the fold, `op: history`, the History tab
 - [Workers](docs/workers.md) — consumer group, write then XACK+XDEL, retry, XAUTOCLAIM, DLQ stream, idempotency
 - [WebSocket Server](docs/websocket-server.md) — stateless gateway, subscription protocol, windowed event queries, HPA

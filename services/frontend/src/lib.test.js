@@ -56,6 +56,10 @@ import {
   defaultSeverityColors,
   DEFAULT_EVENT_TTL_DAYS,
   isValidEventTtlDays,
+  STORM_CONFIG_DEFAULTS,
+  STORM_CONFIG_LIMITS,
+  isValidStormConfigValue,
+  mergeStormConfig,
   cleanHexColor,
   contrastText,
   blendHex,
@@ -69,6 +73,20 @@ test('event TTL accepts positive whole days within the supported range', () => {
   assert.equal(isValidEventTtlDays(0), false);
   assert.equal(isValidEventTtlDays(1.5), false);
   assert.equal(isValidEventTtlDays(Number.MAX_SAFE_INTEGER), false);
+});
+
+test('storm config accepts valid values and falls back to defaults', () => {
+  assert.deepEqual(STORM_CONFIG_DEFAULTS, {
+    enabled: true, maxPerWindow: 100, windowMs: 1000, recordTtlMs: 3600000,
+  });
+  assert.equal(isValidStormConfigValue('maxPerWindow', STORM_CONFIG_LIMITS.maxPerWindow.min), true);
+  assert.equal(isValidStormConfigValue('maxPerWindow', 0), false);
+  assert.equal(isValidStormConfigValue('windowMs', 99), false);
+  assert.equal(isValidStormConfigValue('recordTtlMs', 999), false);
+  assert.deepEqual(mergeStormConfig({ enabled: false, maxPerWindow: 50, windowMs: 500, recordTtlMs: 60000 }), {
+    enabled: false, maxPerWindow: 50, windowMs: 500, recordTtlMs: 60000,
+  });
+  assert.deepEqual(mergeStormConfig({ enabled: 'yes', maxPerWindow: 0 }), STORM_CONFIG_DEFAULTS);
 });
 
 const gunzip = async (bytes) => gunzipSync(Buffer.from(bytes));
@@ -1935,4 +1953,12 @@ test('the Event Storm tab is a query-backed tab with its own badge', () => {
   assert.match(appSrc, /storm: stormCount === null \? storm\.events\.length : stormCount/);
   assert.match(appSrc, /if \(frame\.op === 'stormSummary'\)/);
   assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'\]/);
+});
+
+test('Event Storm configuration is a shared configuration page', () => {
+  assert.match(appSrc, /\['storm-config', 'Event Storm', ReportProblemIcon\]/);
+  assert.match(appSrc, /function StormConfigPanel/);
+  assert.match(appSrc, /ws\.send\(JSON\.stringify\(\{ op: 'stormConfig' \}\)\)/);
+  assert.match(appSrc, /op: 'setStormConfig'/);
+  assert.match(appSrc, /\{area === 'storm-config' \?/);
 });

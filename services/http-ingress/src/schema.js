@@ -18,7 +18,8 @@
  *     and as what a corrupt stored document degrades to;
  *   - `SchemaSource`         the poll loop that makes an operator's edit live.
  *
- * STORAGE. One row of `configuration.ingest_schema` in PostgreSQL:
+ * STORAGE. One row of `configuration.ingest_schema` and one row of
+ * `configuration.storm` in PostgreSQL:
  *
  *   schema          JSONB of the whole JSON Schema document
  *   identifier_keys JSONB array of `EVT_*` keys used to derive a missing identifier
@@ -32,6 +33,13 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 let Pool = null;
+
+export const STORM_CONFIG_DEFAULTS = {
+  enabled: true,
+  maxPerWindow: 100,
+  windowMs: 1000,
+  recordTtlMs: 3600000,
+};
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** Repo-root `schemas/`, resolved from this file so cwd does not matter. */
@@ -310,6 +318,7 @@ export class SchemaSource {
     // load error with no hint attached.
     this.fallback = null;
     this.current = null;
+    this.storm = { ...STORM_CONFIG_DEFAULTS };
   }
 
   async _ensurePool() {
@@ -346,6 +355,11 @@ export class SchemaSource {
     return this.current;
   }
 
+  /** The current storm-protection settings read from PostgreSQL. */
+  getStorm() {
+    return this.storm;
+  }
+
   /**
    * Read `configuration.ingest_schema` and swap the compiled contract if it changed.
    *
@@ -365,6 +379,15 @@ export class SchemaSource {
             identifier_keys jsonb NOT NULL DEFAULT '[]'::jsonb,
             updated_at timestamptz NOT NULL DEFAULT now()
           );
+          CREATE TABLE IF NOT EXISTS configuration.storm (
+            id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+            enabled boolean NOT NULL DEFAULT true,
+            max_per_window integer NOT NULL DEFAULT 100 CHECK (max_per_window > 0),
+            window_ms integer NOT NULL DEFAULT 1000 CHECK (window_ms > 0),
+            record_ttl_ms integer NOT NULL DEFAULT 3600000 CHECK (record_ttl_ms > 0),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          INSERT INTO configuration.storm (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
         `);
         this.schemaReady = true;
       }
@@ -372,6 +395,26 @@ export class SchemaSource {
         `SELECT schema, identifier_keys FROM configuration.ingest_schema WHERE id = 1`,
       );
       row = res.rows[0] || null;
+      const stormRes = await pool.query(
+        `SELECT enabled, max_per_window, window_ms, record_ttl_ms
+           FROM configuration.storm WHERE id = 1`,
+      );
+      const stormRow = stormRes.rows[0];
+      if (stormRow) {
+        const next = {
+          enabled: Boolean(stormRow.enabled),
+          maxPerWindow: Number(stormRow.max_per_window),
+          windowMs: Number(stormRow.window_ms),
+          recordTtlMs: Number(stormRow.record_ttl_ms),
+        };
+        const changed = JSON.stringify(next) !== JSON.stringify(this.storm);
+        this.storm = next;
+        if (changed) {
+          this.log.info('storm configuration loaded', { config: next });
+        }
+      } else {
+        this.storm = { ...STORM_CONFIG_DEFAULTS };
+      }
     } catch (err) {
       if (this.current.source !== 'file') {
         this.log.warn('configuration.ingest_schema read failed, keeping previous contract', { err: String(err) });

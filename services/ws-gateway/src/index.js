@@ -69,7 +69,13 @@ import {
   historyRetentionFrame,
   validateSetHistoryRetention,
 } from './historyRetention.js';
-import { STORM_DEFAULTS, validateStormDismiss, stormDismissedFrame } from './storm.js';
+import {
+  STORM_DEFAULTS,
+  validateStormDismiss,
+  stormDismissedFrame,
+  validateSetStormConfig,
+  stormConfigFrame,
+} from './storm.js';
 import {
   validateSetIngestSchema,
   ingestSchemaFrame,
@@ -289,6 +295,16 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'stormEvents') {
       await handleStormEventsQuery(send);
+      return;
+    }
+
+    if (frame.op === 'stormConfig') {
+      await handleStormConfigRead(send);
+      return;
+    }
+
+    if (frame.op === 'setStormConfig') {
+      await handleSetStormConfig(frame, send);
       return;
     }
 
@@ -1014,11 +1030,60 @@ async function handleStormEventsQuery(send) {
     }));
     return;
   }
+  let config = STORM_DEFAULTS;
+  try {
+    config = await configDb.readStormConfig();
+  } catch (err) {
+    log.warn('storm config read failed; using defaults', { err: String(err) });
+  }
   send(JSON.stringify({
     op: 'stormEvents',
     events,
-    defaults: STORM_DEFAULTS,
+    defaults: config,
   }));
+}
+
+async function handleStormConfigRead(send) {
+  try {
+    send(stormConfigFrame(await configDb.readStormConfig()));
+  } catch (err) {
+    log.warn('storm config read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'storm_config_read_failed',
+      message: 'could not read the Event Storm configuration',
+    }));
+  }
+}
+
+async function handleSetStormConfig(frame, send) {
+  const verdict = validateSetStormConfig(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+  try {
+    await configDb.writeStormConfig(verdict.config);
+  } catch (err) {
+    log.error('storm config write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'storm_config_failed',
+      message: 'could not save the Event Storm configuration, retry',
+    }));
+    return;
+  }
+  log.info('storm configuration updated', { by: verdict.by, config: verdict.config });
+  send(stormConfigFrame(verdict.config));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'stormConfig',
+      origin: POD_NAME,
+      config: verdict.config,
+    }));
+  } catch (err) {
+    log.error('storm config broadcast failed after a durable write', { err: String(err) });
+  }
 }
 
 /**
@@ -1621,7 +1686,7 @@ async function handleAlertMessage(raw) {
   }
 
   if (!parsed.key
-    && !['columns', 'severityColors', 'eventTtl', 'historyRetention', 'ingestSchema'].includes(parsed.kind)) return;
+    && !['columns', 'severityColors', 'eventTtl', 'historyRetention', 'ingestSchema', 'stormConfig'].includes(parsed.kind)) return;
 
   // An ack change is broadcast as its own frame, so every pod's clients see the
   // new state without a re-read (docs/acknowledge.md §5).
@@ -1653,6 +1718,15 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'severityColors') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = severityColorsFrame(parsed.colors || {});
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (parsed.kind === 'stormConfig') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = stormConfigFrame(parsed.config || {});
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }

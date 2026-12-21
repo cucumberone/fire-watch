@@ -92,6 +92,7 @@ a liveness answer, not a request.
 | `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`configuration.severity_colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
 | `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`configuration.retention.event_ttl_days`), broadcast on write ([configuration.md](configuration.md) §12) |
 | `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`configuration.ingest_schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
+| `stormConfig` / `setStormConfig` | `{"op":"stormConfig"}` / `{"op":"setStormConfig","enabled":true,"maxPerWindow":100,"windowMs":1000,"recordTtlMs":3600000,"by":…}` | read / replace the Event Storm settings (`configuration.storm`), broadcast on write ([configuration.md](configuration.md) §13.3) |
 | `journal` | `{"op":"journal","key":"<32-hex>","text":"…","by":"name"}` | append one signed note to `journal:<key>`; replies with the entry and fans out ([journal.md](journal.md) §4) |
 | `journals` | `{"op":"journals","keys":[…≤200],"limit":50}` | newest-first notes for those keys |
 | `stormEvents` | `{"op":"stormEvents"}` | Event Storm breach rows from `storm:rec:*`, plus `defaults` |
@@ -539,6 +540,7 @@ gateway's Valkey surface still owns only the event/ack/close/journal/storm write
 | Event retention | `writeEventTtlDays` (`ConfigDb`) | PostgreSQL `configuration.retention.event_ttl_days` |
 | History retention | `writeHistoryRetentionDays` (`ConfigDb`) | PostgreSQL `configuration.retention.history_ttl_days` |
 | Ingest schema | `writeIngestSchema` (`ConfigDb`) | PostgreSQL `configuration.ingest_schema` |
+| Event Storm config | `writeStormConfig` (`ConfigDb`) | PostgreSQL `configuration.storm` |
 | Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |
 
 The gateway needs `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/`PGPASSWORD`

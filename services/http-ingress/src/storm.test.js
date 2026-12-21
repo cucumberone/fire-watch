@@ -23,9 +23,10 @@ function fakeValkey(handler) {
 }
 
 const baseCfg = {
-  stormEnabled: true,
-  stormMaxPerWindow: 100,
-  stormWindowMs: 1000,
+  enabled: true,
+  maxPerWindow: 100,
+  windowMs: 1000,
+  recordTtlMs: 3600000,
 };
 
 test('stormCounts groups by (device, event key), not by key alone', () => {
@@ -88,7 +89,7 @@ test('each distinct pair is checked with its own count', async () => {
 test('disabled protection does no work and allows', async () => {
   let called = false;
   const v = fakeValkey(() => { called = true; return 999; });
-  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], { ...baseCfg, stormEnabled: false }, v, log);
+  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], { ...baseCfg, enabled: false }, v, log);
   assert.deepEqual(res, { allowed: true });
   assert.equal(called, false);
 });
@@ -103,7 +104,7 @@ test('a shed writes a breach record for the Event Storm tab', async () => {
   const v = fakeValkey(() => 120);
   const res = await checkStorm(
     [{ source: 'dev-a', type: 'check' }],
-    { ...baseCfg, stormRecordTtlMs: 3600000 },
+    baseCfg,
     v,
     log,
   );

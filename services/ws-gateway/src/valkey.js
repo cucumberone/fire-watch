@@ -934,7 +934,7 @@ export class ValkeyReader {
    *
    * SCAN over `storm:rec:*` is bounded by the number of recent breaches, not the
    * event log: only breaching (device, event key) pairs ever get a record, and
-   * each expires after `FW_STORM_RECORD_TTL_MS`. The SCAN count keeps each step
+   * each expires after `configuration.storm.record_ttl_ms`. The SCAN count keeps each step
    * cheap; the result is sorted by `lastBreachAt` descending.
    */
   async readStormEvents({ limit = STORM_MAX_RECORDS } = {}) {

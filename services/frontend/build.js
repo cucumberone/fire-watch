@@ -273,9 +273,11 @@ tr.retirement td:first-child { opacity:1; }
 .navgroup { font-size:.62rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
             color:var(--dim); padding:.6rem .5rem .2rem; }
 .navitem { display:flex; align-items:center; gap:.5rem; width:100%; padding:.4rem .5rem;
-           font:inherit; font-size:.8rem; text-align:left; color:var(--fg);
+           font:inherit; font-size:.8rem; line-height:1; text-align:left; color:var(--fg);
            background:none; border:0; border-radius:.25rem; cursor:pointer;
            white-space:nowrap; }
+.navitem > svg { flex:0 0 18px; display:block; }
+.navitem > span { line-height:1; }
 .navitem.icononly { justify-content:center; padding:.4rem 0; }
 .navitem:hover { background:var(--line); }
 .navitem.on { background:var(--accent); color:#fff; }

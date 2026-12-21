@@ -89,7 +89,7 @@ before the fold ([history.md](history.md)):
 | | `fw:stream:history` + PostgreSQL `history_events` |
 |---|---|
 | purpose | a read model for the UI: "how many times did this fire, and when" |
-| retention | PostgreSQL `configuration.retention.history_ttl_days`, 365 days default |
+| retention | PostgreSQL `configuration.retention.history_ttl_days`, 365 days default; capacity guard `history_max_bytes`, 80 MiB default |
 | queryable | `op: history`, bounded |
 | on a total PVC loss | gone with the data — there is no copy outside Valkey ([persistence-and-durability.md](persistence-and-durability.md) §4) |
 

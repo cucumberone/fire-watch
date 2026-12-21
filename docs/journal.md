@@ -56,8 +56,13 @@ race the fold and leave state that disagrees with itself. Same reasoning that ke
 
 | Knob | Default | Why |
 |---|---|---|
-| `FW_JOURNAL_MAX` | 200 | `LTRIM` on every append. Unbounded operator text is an OOM path |
-| `FW_JOURNAL_TTL` | 604800 s (7 days) | Same retention as the alert hash, refreshed per append. A journal that outlived its alert would be an orphan list nothing can read |
+| `configuration.retention.journal_max_entries` | 200 | `LTRIM` on every append. Unbounded operator text is an OOM path. Configured under **Configuration → Journal** |
+| `configuration.retention.event_ttl_days` | 7 days | The journal uses the same retention as the alert hash, refreshed per append. A journal that outlived its alert would be an orphan list nothing can read |
+
+Both settings live in PostgreSQL; the gateway refreshes its runtime copy every 5
+seconds and immediately after a **Save for everyone**, so a change applies without a
+redeploy. There is no separate journal TTL environment variable: the alert hash and the
+event record are the same key, so their TTL is the event-retention setting.
 
 Trimming happens **on the write**, not on a timer: a timer cannot know which
 incidents are active and would walk every key forever — the same argument as

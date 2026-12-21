@@ -11,6 +11,9 @@ import {
   validateJournalQuery,
   journalEntryFrame,
   journalListFrame,
+  validateSetJournalConfig,
+  journalConfigFrame,
+  DEFAULT_JOURNAL_MAX_ENTRIES,
 } from './journal.js';
 
 // -------------------------------------------------------------------- cleanNote
@@ -134,6 +137,30 @@ test('validateJournalQuery caps the per-key limit', () => {
 
 test('validateJournalQuery rejects a wrong op', () => {
   assert.equal(validateJournalQuery({ op: 'journal' }).code, 'bad_op');
+});
+
+// --------------------------------------------------------------- shared config
+test('journal max entries accepts a bounded positive integer and normalises the author', () => {
+  const v = validateSetJournalConfig({ op: 'setJournalConfig', maxEntries: 500, by: '  Ada  Lovelace ' });
+  assert.deepEqual(v, { ok: true, maxEntries: 500, by: 'Ada Lovelace' });
+  assert.deepEqual(
+    validateSetJournalConfig({ op: 'setJournalConfig', maxEntries: 1 }),
+    { ok: true, maxEntries: 1, by: ANONYMOUS_BY },
+  );
+});
+
+test('journal max entries rejects zero, negative, fractional and out-of-range values', () => {
+  for (const maxEntries of [0, -1, 1.5, 5001, '200', null]) {
+    assert.equal(validateSetJournalConfig({ op: 'setJournalConfig', maxEntries }).ok, false);
+  }
+  assert.equal(validateSetJournalConfig({ op: 'journal', maxEntries: 200 }).code, 'bad_op');
+});
+
+test('journalConfigFrame emits the shared max entries with a safe fallback', () => {
+  assert.deepEqual(JSON.parse(journalConfigFrame(500)), { op: 'journalConfig', maxEntries: 500 });
+  assert.deepEqual(JSON.parse(journalConfigFrame(null)), {
+    op: 'journalConfig', maxEntries: DEFAULT_JOURNAL_MAX_ENTRIES,
+  });
 });
 
 // ------------------------------------------------------------------------ frames

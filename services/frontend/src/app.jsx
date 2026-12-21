@@ -27,6 +27,7 @@ import {
   ViewColumn as ViewColumnIcon,
   Settings as SettingsIcon,
   ReportProblem as ReportProblemIcon,
+  StickyNote2 as StickyNote2Icon,
 } from '@mui/icons-material';
 import {
   resolveWsUrl,
@@ -73,6 +74,13 @@ import {
   DEFAULT_EVENT_TTL_DAYS,
   DEFAULT_HISTORY_RETENTION_DAYS,
   isValidEventTtlDays,
+  DEFAULT_HISTORY_MAX_BYTES,
+  HISTORY_MAX_BYTES_LIMITS,
+  isValidHistoryMaxBytes,
+  DEFAULT_JOURNAL_MAX_ENTRIES,
+  JOURNAL_MAX_ENTRIES_LIMITS,
+  isValidJournalMaxEntries,
+  MB,
   STORM_CONFIG_DEFAULTS,
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
@@ -812,6 +820,8 @@ function useSocket(config) {
   const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
   const [eventTtlDays, setEventTtlDays] = useState(DEFAULT_EVENT_TTL_DAYS);
   const [historyRetentionDays, setHistoryRetentionDays] = useState(DEFAULT_HISTORY_RETENTION_DAYS);
+  const [historyMaxBytes, setHistoryMaxBytes] = useState(DEFAULT_HISTORY_MAX_BYTES);
+  const [journalMaxEntries, setJournalMaxEntries] = useState(DEFAULT_JOURNAL_MAX_ENTRIES);
   const [stormConfig, setStormConfig] = useState(() => ({ ...STORM_CONFIG_DEFAULTS }));
   // The GLOBAL ingest contract: which `EVT_*` keys the ingress accepts, and which
   // of them mint an identity when `EVT_Identifier` is blank.
@@ -1312,6 +1322,14 @@ function useSocket(config) {
       if (isValidEventTtlDays(frame.days)) setHistoryRetentionDays(frame.days);
       return;
     }
+    if (frame.op === 'historyMaxBytes') {
+      if (isValidHistoryMaxBytes(frame.bytes)) setHistoryMaxBytes(frame.bytes);
+      return;
+    }
+    if (frame.op === 'journalConfig') {
+      if (isValidJournalMaxEntries(frame.maxEntries)) setJournalMaxEntries(frame.maxEntries);
+      return;
+    }
     if (frame.op === 'stormConfig') {
       setStormConfig(mergeStormConfig(frame));
       return;
@@ -1538,6 +1556,8 @@ function useSocket(config) {
       ws.send(JSON.stringify({ op: 'severityColors' }));
       ws.send(JSON.stringify({ op: 'eventTtl' }));
       ws.send(JSON.stringify({ op: 'historyRetention' }));
+      ws.send(JSON.stringify({ op: 'historyMaxBytes' }));
+      ws.send(JSON.stringify({ op: 'journalConfig' }));
       ws.send(JSON.stringify({ op: 'stormConfig' }));
 
       // Same for the ingest contract: an operator may have added a key, and a
@@ -1919,6 +1939,26 @@ function useSocket(config) {
     return true;
   }, []);
 
+  const saveHistoryMaxBytes = useCallback((bytes, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — history capacity not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setHistoryMaxBytes', bytes, by }));
+    return true;
+  }, []);
+
+  const saveJournalMaxEntries = useCallback((maxEntries, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — journal configuration not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setJournalConfig', maxEntries, by }));
+    return true;
+  }, []);
+
   const saveStormConfig = useCallback((next, by) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -2013,6 +2053,8 @@ function useSocket(config) {
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
     historyRetentionDays, saveHistoryRetention,
+    historyMaxBytes, saveHistoryMaxBytes,
+    journalMaxEntries, saveJournalMaxEntries,
     stormConfig, saveStormConfig,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
@@ -2799,6 +2841,7 @@ const CONFIG_NAV_ITEMS = [
   ['colors', 'Severity colours', PaletteIcon],
   ['retention', 'Event retention', TimerIcon],
   ['history-retention', 'History retention', TimerIcon],
+  ['journal-config', 'Journal', StickyNote2Icon],
   ['storm-config', 'Event Storm', ReportProblemIcon],
 ];
 
@@ -3343,6 +3386,129 @@ function StormConfigPanel({ config, onSave, operatorName }) {
   );
 }
 
+/**
+ * History capacity guard, shown below the History retention field.
+ *
+ * Values are edited in MiB for readability but stored as bytes. The
+ * `history-writer` sidecar evicts oldest rows when the database exceeds this.
+ */
+function HistoryMaxBytesField({ bytes, onSave, operatorName }) {
+  const toMb = (b) => String(Math.round((Number(b) / MB) * 10) / 10);
+  const [draft, setDraft] = useState(toMb(bytes));
+  useEffect(() => { setDraft(toMb(bytes)); }, [bytes]);
+
+  const parsedMb = /^\d+(\.\d+)?$/.test(draft.trim()) ? Number(draft) : NaN;
+  const parsedBytes = Number.isFinite(parsedMb) ? Math.round(parsedMb * MB) : NaN;
+  const valid = isValidHistoryMaxBytes(parsedBytes);
+  const dirty = draft !== toMb(bytes);
+
+  return (
+    <Box>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h2">History capacity guard (MiB)</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" size="small" disabled={!dirty}
+                onClick={() => setDraft(toMb(bytes))}>
+          Reset
+        </Button>
+        <Button variant="contained" size="small" disabled={!dirty || !valid}
+                onClick={() => { if (valid) onSave(parsedBytes, operatorName || undefined); }}>
+          Save for everyone
+        </Button>
+      </Stack>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 760 }}>
+        The history-writer evicts the oldest rows when the history database grows beyond
+        this size. The default is 80 MiB, just below the 100 MiB volume.
+      </Typography>
+
+      {dirty && !valid ? (
+        <MuiAlert severity="error" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Enter a size from {Math.round(HISTORY_MAX_BYTES_LIMITS.min / MB)} to {Math.round(HISTORY_MAX_BYTES_LIMITS.max / MB)} MiB.
+        </MuiAlert>
+      ) : null}
+      {dirty && valid ? (
+        <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Unsaved changes. Nothing is shared until you press Save.
+        </MuiAlert>
+      ) : null}
+
+      <TextField
+        type="number"
+        label="History capacity guard"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        size="small"
+        slotProps={{ htmlInput: { min: HISTORY_MAX_BYTES_LIMITS.min / MB,
+                                  max: HISTORY_MAX_BYTES_LIMITS.max / MB,
+                                  step: 1, 'aria-label': 'History capacity guard in MiB' } }}
+        sx={{ width: 260 }}
+      />
+    </Box>
+  );
+}
+
+/**
+ * Configuration → Journal.
+ *
+ * Controls the shared per-incident note cap. Journal notes use the event-retention
+ * TTL (the record and its journal share one lifetime); this page only changes how
+ * many notes an incident keeps before the oldest are trimmed.
+ */
+function JournalConfigPanel({ maxEntries, onSave, operatorName }) {
+  const [draft, setDraft] = useState(String(maxEntries));
+  useEffect(() => { setDraft(String(maxEntries)); }, [maxEntries]);
+
+  const parsed = /^\d+$/.test(draft.trim()) ? Number(draft) : NaN;
+  const valid = isValidJournalMaxEntries(parsed);
+  const dirty = draft !== String(maxEntries);
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h2">Journal</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Button variant="outlined" size="small" disabled={!dirty}
+                onClick={() => setDraft(String(maxEntries))}>
+          Reset
+        </Button>
+        <Button variant="contained" size="small" disabled={!dirty || !valid}
+                onClick={() => { if (valid) onSave(parsed, operatorName || undefined); }}>
+          Save for everyone
+        </Button>
+      </Stack>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 760 }}>
+        Maximum number of notes kept per incident. Saving a lower value trims older notes on
+        the next append; existing notes expire with the event-retention window.
+      </Typography>
+
+      {dirty && !valid ? (
+        <MuiAlert severity="error" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Enter a whole number from {JOURNAL_MAX_ENTRIES_LIMITS.min} to {JOURNAL_MAX_ENTRIES_LIMITS.max}.
+        </MuiAlert>
+      ) : null}
+      {dirty && valid ? (
+        <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 760 }}>
+          Unsaved changes. Nothing is shared until you press Save.
+        </MuiAlert>
+      ) : null}
+
+      <TextField
+        type="number"
+        label="Max notes per incident"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        size="small"
+        slotProps={{ htmlInput: { min: JOURNAL_MAX_ENTRIES_LIMITS.min,
+                                  max: JOURNAL_MAX_ENTRIES_LIMITS.max,
+                                  step: 1, 'aria-label': 'Max notes per incident' } }}
+        sx={{ width: 220 }}
+      />
+    </Box>
+  );
+}
+
 /** The payload of the colour form: `{SEVERITY: {color}}` for every row, cleaned. */
 function pickColors(map) {
   const out = {};
@@ -3645,6 +3811,8 @@ function App() {
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
     historyRetentionDays, saveHistoryRetention,
+    historyMaxBytes, saveHistoryMaxBytes,
+    journalMaxEntries, saveJournalMaxEntries,
     stormConfig, saveStormConfig,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
@@ -4245,6 +4413,24 @@ function App() {
             notice="The nightly retention job removes rows older than this value. The 100 MB history database evicts its oldest rows if it reaches capacity before retention expires."
             days={historyRetentionDays}
             onSave={saveHistoryRetention}
+            operatorName={operatorName}
+          />
+          <Box sx={{ mt: 3 }}>
+            <HistoryMaxBytesField
+              bytes={historyMaxBytes}
+              onSave={saveHistoryMaxBytes}
+              operatorName={operatorName}
+            />
+          </Box>
+        </Box>
+      ) : null}
+
+      {area === 'journal-config' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <JournalConfigPanel
+            maxEntries={journalMaxEntries}
+            onSave={saveJournalMaxEntries}
             operatorName={operatorName}
           />
         </Box>

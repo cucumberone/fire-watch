@@ -115,11 +115,11 @@ Rules:
 | `idx:source:{device}` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Per-device timeline for the filtered tail | pruned to the event-retention window |
 | `journal:<32 hex>` | list | Operator notes, append-only | 7d, refreshed on append |
 | `fw:stream:history` | stream | Durable hand-off consumed by `history-writer` into PostgreSQL `history_events` | none; XACK+XDEL after PostgreSQL commit |
-| `history_events` | PostgreSQL table | Per-delivery audit trail; nightly 365-day default retention | `configuration.retention.history_ttl_days`, 100 MiB capacity guard |
+| `history_events` | PostgreSQL table | Per-delivery audit trail; nightly 365-day default retention | `configuration.retention.history_ttl_days`, capacity guard `history_max_bytes` |
 | `configuration.columns` | PostgreSQL table | Data-to-columns overrides (labels, asColumn, locked) | none |
 | `configuration.ingest_schema` | PostgreSQL table | Live ingest contract (`schema`, `identifier_keys`) | none |
 | `configuration.severity_colors` | PostgreSQL table | Severity palette (badge/row colours) | none |
-| `configuration.retention` | PostgreSQL table | Event-record TTL days + history retention days | none |
+| `configuration.retention` | PostgreSQL table | Event-record/alert/journal TTL days, history retention days, history capacity guard, journal note cap | none |
 | `configuration.storm` | PostgreSQL table | Event Storm protection settings (`enabled`, `max_per_window`, `window_ms`, `record_ttl_ms`) | none |
 | `storm:<hash>` | string | Per-(device, eventKey) fixed-window counter | `configuration.storm.window_ms` |
 | `storm:rec:<hash>` | hash | Event Storm breach record | `configuration.storm.record_ttl_ms` |

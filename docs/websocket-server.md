@@ -90,7 +90,9 @@ a liveness answer, not a request.
 | `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
 | `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`configuration.columns`), broadcast on write ([configuration.md](configuration.md) §8) |
 | `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`configuration.severity_colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
-| `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`configuration.retention.event_ttl_days`), broadcast on write ([configuration.md](configuration.md) §12) |
+| `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`configuration.retention.event_ttl_days`), which is also the alert/ack and journal TTL; broadcast on write ([configuration.md](configuration.md) §12) |
+| `historyMaxBytes` / `setHistoryMaxBytes` | `{"op":"historyMaxBytes"}` / `{"op":"setHistoryMaxBytes","bytes":62914560,"by":…}` | read / replace the history capacity guard (`configuration.retention.history_max_bytes`), broadcast on write ([configuration.md](configuration.md) §13) |
+| `journalConfig` / `setJournalConfig` | `{"op":"journalConfig"}` / `{"op":"setJournalConfig","maxEntries":200,"by":…}` | read / replace the per-incident journal cap (`configuration.retention.journal_max_entries`), broadcast on write ([configuration.md](configuration.md) §13.2) |
 | `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`configuration.ingest_schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
 | `stormConfig` / `setStormConfig` | `{"op":"stormConfig"}` / `{"op":"setStormConfig","enabled":true,"maxPerWindow":100,"windowMs":1000,"recordTtlMs":3600000,"by":…}` | read / replace the Event Storm settings (`configuration.storm`), broadcast on write ([configuration.md](configuration.md) §13.3) |
 | `journal` | `{"op":"journal","key":"<32-hex>","text":"…","by":"name"}` | append one signed note to `journal:<key>`; replies with the entry and fans out ([journal.md](journal.md) §4) |
@@ -540,8 +542,10 @@ gateway's Valkey surface still owns only the event/ack/close/journal/storm write
 | Journal | `appendJournal` | `journal:<key>` (append + `LTRIM` + `PEXPIRE`) |
 | Data to columns | `writeColumns` (`ConfigDb`) | PostgreSQL `configuration.columns` |
 | Severity colours | `writeSeverityColors` (`ConfigDb`) | PostgreSQL `configuration.severity_colors` |
-| Event retention | `writeEventTtlDays` (`ConfigDb`) | PostgreSQL `configuration.retention.event_ttl_days` |
+| Event retention | `writeEventTtlDays` (`ConfigDb`) | PostgreSQL `configuration.retention.event_ttl_days` (also alert/ack and journal TTL) |
 | History retention | `writeHistoryRetentionDays` (`ConfigDb`) | PostgreSQL `configuration.retention.history_ttl_days` |
+| History capacity | `writeHistoryMaxBytes` (`ConfigDb`) | PostgreSQL `configuration.retention.history_max_bytes` |
+| Journal cap | `writeJournalMaxEntries` (`ConfigDb`) | PostgreSQL `configuration.retention.journal_max_entries` |
 | Ingest schema | `writeIngestSchema` (`ConfigDb`) | PostgreSQL `configuration.ingest_schema` |
 | Event Storm config | `writeStormConfig` (`ConfigDb`) | PostgreSQL `configuration.storm` |
 | Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |

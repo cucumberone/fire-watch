@@ -74,9 +74,6 @@ function fakePg({ historySettings = null } = {}) {
     if (q.includes('SELECT event_ttl_days, history_ttl_days, history_max_bytes, journal_max_entries FROM configuration.retention')) {
       return { rows: [state.retention] };
     }
-    if (q.includes('SELECT event_ttl_days, history_ttl_days FROM configuration.retention')) {
-      return { rows: [state.retention] };
-    }
     if (q.startsWith('UPDATE configuration.retention SET event_ttl_days')) {
       state.retention = { ...state.retention, event_ttl_days: params[0] };
       return { rows: [] };
@@ -218,6 +215,24 @@ test('retention defaults exist and both values update independently', async () =
   await db.writeHistoryRetentionDays(30);
   assert.equal(await db.readHistoryRetentionDays(), 30);
   assert.equal(await db.readEventTtlDays(), 14);
+});
+
+test('history capacity and journal cap round-trip independently of the TTLs', async () => {
+  const { pool } = fakePg();
+  const db = new ConfigDb(cfg, log, pool);
+  assert.equal(await db.readHistoryMaxBytes(), 83886080);
+  assert.equal(await db.readJournalMaxEntries(), 200);
+  await db.writeHistoryMaxBytes(60 * 1024 * 1024);
+  await db.writeJournalMaxEntries(500);
+  assert.equal(await db.readHistoryMaxBytes(), 60 * 1024 * 1024);
+  assert.equal(await db.readJournalMaxEntries(), 500);
+  assert.equal(await db.readEventTtlDays(), 7);
+  assert.equal(await db.readHistoryRetentionDays(), 365);
+});
+
+test('the retention migration adds the new columns to an existing table', () => {
+  assert.match(CONFIG_SCHEMA_SQL, /ALTER TABLE configuration\.retention ADD COLUMN IF NOT EXISTS history_max_bytes/);
+  assert.match(CONFIG_SCHEMA_SQL, /ALTER TABLE configuration\.retention ADD COLUMN IF NOT EXISTS journal_max_entries/);
 });
 
 test('writing a new history retention does not touch the legacy table', async () => {

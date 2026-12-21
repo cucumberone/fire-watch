@@ -357,6 +357,7 @@ master resolving correctly throughout.
 | `FW_CONSUMER_GC_IDLE_MS` | Deployment env | `3600000` |
 | `configuration.retention.event_ttl_days` | Configuration page (PostgreSQL) | `7` days by default; workers poll every 5 seconds and apply it to subsequent event writes |
 | `FW_EVENT_TTL` | Deployment env fallback | `604800` seconds, used only until a stored event-retention setting is available |
+| `configuration.retention.history_max_bytes` | Configuration page (PostgreSQL) | `80 MiB` default; the `history-writer` sidecar reads it before each capacity check |
 | `FW_HISTORY_STREAM_KEY` | Deployment env | `fw:stream:history` — durable hand-off to the Postgres history writer |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` | Deployment env | `history-db` / `firewatch_history` / `firewatch` / Secret `fire-watch-history` |
 | `FW_INDEX_PRUNE_EVERY` | Deployment env | `1000` — writes per source between `ZREMRANGEBYSCORE` prunes ([architecture.md](architecture.md) §6.2) |

@@ -194,6 +194,25 @@ export function isValidEventTtlDays(days) {
     && Number.isSafeInteger(days * 86400 * 1000);
 }
 
+export const DEFAULT_HISTORY_MAX_BYTES = 80 * 1024 * 1024;
+export const HISTORY_MAX_BYTES_LIMITS = { min: 1024 * 1024, max: 1024 * 1024 * 1024 };
+export const DEFAULT_JOURNAL_MAX_ENTRIES = 200;
+export const JOURNAL_MAX_ENTRIES_LIMITS = { min: 1, max: 5000 };
+
+export function isValidHistoryMaxBytes(bytes) {
+  return Number.isSafeInteger(bytes)
+    && bytes >= HISTORY_MAX_BYTES_LIMITS.min
+    && bytes <= HISTORY_MAX_BYTES_LIMITS.max;
+}
+
+export function isValidJournalMaxEntries(n) {
+  return Number.isSafeInteger(n)
+    && n >= JOURNAL_MAX_ENTRIES_LIMITS.min
+    && n <= JOURNAL_MAX_ENTRIES_LIMITS.max;
+}
+
+export const MB = 1024 * 1024;
+
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export function cleanHexColor(value) {

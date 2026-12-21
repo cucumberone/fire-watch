@@ -56,6 +56,13 @@ import {
   defaultSeverityColors,
   DEFAULT_EVENT_TTL_DAYS,
   isValidEventTtlDays,
+  DEFAULT_HISTORY_MAX_BYTES,
+  HISTORY_MAX_BYTES_LIMITS,
+  DEFAULT_JOURNAL_MAX_ENTRIES,
+  JOURNAL_MAX_ENTRIES_LIMITS,
+  isValidHistoryMaxBytes,
+  isValidJournalMaxEntries,
+  MB,
   STORM_CONFIG_DEFAULTS,
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
@@ -76,6 +83,28 @@ test('event TTL accepts positive whole days within the supported range', () => {
   assert.equal(isValidEventTtlDays(0), false);
   assert.equal(isValidEventTtlDays(1.5), false);
   assert.equal(isValidEventTtlDays(Number.MAX_SAFE_INTEGER), false);
+});
+
+test('history capacity guard and journal cap validators enforce their ranges', () => {
+  assert.equal(DEFAULT_HISTORY_MAX_BYTES, 80 * MB);
+  assert.equal(isValidHistoryMaxBytes(HISTORY_MAX_BYTES_LIMITS.min), true);
+  assert.equal(isValidHistoryMaxBytes(HISTORY_MAX_BYTES_LIMITS.max), true);
+  assert.equal(isValidHistoryMaxBytes(HISTORY_MAX_BYTES_LIMITS.min - 1), false);
+  assert.equal(isValidHistoryMaxBytes(1.5), false);
+  assert.equal(DEFAULT_JOURNAL_MAX_ENTRIES, 200);
+  assert.equal(isValidJournalMaxEntries(JOURNAL_MAX_ENTRIES_LIMITS.min), true);
+  assert.equal(isValidJournalMaxEntries(JOURNAL_MAX_ENTRIES_LIMITS.max), true);
+  assert.equal(isValidJournalMaxEntries(0), false);
+  assert.equal(isValidJournalMaxEntries(5001), false);
+});
+
+test('history capacity and journal cap are shared configuration pages', () => {
+  assert.match(appSrc, /ws\.send\(JSON\.stringify\(\{ op: 'historyMaxBytes' \}\)\)/);
+  assert.match(appSrc, /ws\.send\(JSON\.stringify\(\{ op: 'journalConfig' \}\)\)/);
+  assert.match(appSrc, /op: 'setHistoryMaxBytes'/);
+  assert.match(appSrc, /op: 'setJournalConfig'/);
+  assert.match(appSrc, /\['journal-config', 'Journal', StickyNote2Icon\]/);
+  assert.match(appSrc, /\{area === 'journal-config' \?/);
 });
 
 test('storm config accepts valid values and falls back to defaults', () => {

@@ -167,7 +167,7 @@ through the gateway.
 Two mechanisms, both needed:
 
 - nightly CronJob `history-retention` deletes rows older than the configurable `configuration.retention.history_ttl_days` (365 days by default)
-- the `history-writer` sidecar evicts the oldest rows if the 100 MiB database approaches capacity
+- the `history-writer` sidecar evicts the oldest rows when the database exceeds `configuration.retention.history_max_bytes` (default 80 MiB), configured under **Configuration → History retention**
 
 The gateway's ranges include `365d`; the retention setting controls how far back rows can exist.
 

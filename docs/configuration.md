@@ -1,6 +1,6 @@
 # Configuration
 
-The six configuration pages, reached from the **Configuration** submenu in the left navigation rail:
+The seven configuration pages, reached from the **Configuration** submenu in the left navigation rail:
 
 1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
    shown in the GUI.
@@ -9,8 +9,12 @@ The six configuration pages, reached from the **Configuration** submenu in the l
 3. **Severity colours** — the shared badge/row palette.
 4. **Event retention** — the shared TTL for event-record keys, entered in days.
 5. **History retention** — PostgreSQL delivery-history retention, entered in days
-   (default 365). The nightly retention job deletes older history rows.
-6. **Event Storm** — per-`(EVT_Device, EVT_EventKey)` storm protection settings used
+   (default 365). The nightly retention job deletes older history rows. Also holds
+   the history capacity guard (`configuration.retention.history_max_bytes`, default
+   80 MiB) that the `history-writer` applies before the 100 MiB volume fills.
+6. **Journal** — per-incident note cap (`configuration.retention.journal_max_entries`,
+   default 200). Notes themselves expire with the event-retention window.
+7. **Event Storm** — per-`(EVT_Device, EVT_EventKey)` storm protection settings used
    by the HTTP ingress.
 
 **Visibility is NOT here.** Which columns an operator sees is a per-browser setting,
@@ -408,9 +412,12 @@ Valkey. The default is **7 days**, matching the baseline capacity model in
 | Default | 7 days |
 
 Workers use the stored value for the event hash `PEXPIRE` and for pruning the
-timeline indexes. Existing event keys keep the expiry they already have until the
-key receives its next event write; saving a new value does not scan or immediately
-expire/extend existing keys.
+timeline indexes. The same value is the alert/ack TTL and the journal-note TTL: the
+alert hash and the event record are the SAME key, so there is no separate alert TTL.
+Existing event keys keep the expiry they already have until the key receives its next
+event write; saving a new value does not scan or immediately expire/extend existing keys.
+The gateway re-reads it every 5 seconds (and immediately after a save) so ack, close,
+and journal writes use the stored window.
 
 ```json
 {"op":"eventTtl"}
@@ -434,8 +441,9 @@ PostgreSQL `history_events` table. The default is **365 days**.
 
 The nightly CronJob deletes rows whose `broker_ts` is older than the configured
 window. The 100 MiB history database also enforces a capacity guard in the
-`history-writer` sidecar, evicting the oldest rows when the database approaches
-80 MiB so a busy day cannot fill the volume and break writes.
+`history-writer` sidecar, evicting the oldest rows when the database exceeds
+`configuration.retention.history_max_bytes` (default 80 MiB) so a busy day cannot
+fill the volume and break writes.
 
 ```json
 {"op":"historyRetention"}
@@ -447,9 +455,33 @@ The setting is broadcast on `fw:ch:alerts` after a durable write. If the gateway
 cannot read or write it, the history retention request returns an error; the form
 keeps its draft for retry.
 
+The same page carries the **History capacity guard** (MiB, stored as bytes in
+`configuration.retention.history_max_bytes`). The `history-writer` reads it before each
+capacity check, so a save applies without a redeploy.
+
+```json
+{"op":"historyMaxBytes"}
+{"op":"setHistoryMaxBytes","bytes":62914560,"by":"gunnar"}
+```
+
+## 13.2 Journal
+
+The sixth Configuration page sets how many notes one incident keeps in Valkey
+(`configuration.retention.journal_max_entries`, default **200**). The journal's TTL is
+the event-retention window; there is no separate journal TTL.
+
+```json
+{"op":"journalConfig"}
+{"op":"setJournalConfig","maxEntries":200,"by":"gunnar"}
+```
+
+The gateway re-reads the cap on its retention poll and updates it immediately after a
+save. A lower cap trims older notes on the next append; it does not sweep existing
+lists.
+
 ## 13.3 Event Storm
 
-The sixth Configuration page controls the HTTP ingress's per-`(EVT_Device,
+The seventh Configuration page controls the HTTP ingress's per-`(EVT_Device,
 EVT_EventKey)` storm protection. The ingress reads the stored row on its schema
 poll (`FW_SCHEMA_POLL_MS`), so a save applies without a redeploy.
 
@@ -474,14 +506,14 @@ broadcast on `fw:ch:alerts` after a durable write.
 
 ## 14. Storage schema
 
-All six configuration pages live in the PostgreSQL `configuration` schema:
+All seven configuration pages live in the PostgreSQL `configuration` schema:
 
 | Table | Contents |
 |---|---|
 | `configuration.columns` | Data to columns: `event_key` → `label`, `as_column`, `locked` |
 | `configuration.severity_colors` | Severity colours: `severity` → `color` |
 | `configuration.ingest_schema` | Ingest schema: one row `id=1` with `schema` JSONB and `identifier_keys` JSONB |
-| `configuration.retention` | Event TTL (`event_ttl_days`) and history retention (`history_ttl_days`), one row `id=1` |
+| `configuration.retention` | Event/alert/journal TTL (`event_ttl_days`), history retention (`history_ttl_days`), history capacity guard (`history_max_bytes`), journal note cap (`journal_max_entries`), one row `id=1` |
 | `configuration.storm` | Event Storm protection settings, one row `id=1` |
 | `configuration.migrations` | One-time legacy migration ledger |
 

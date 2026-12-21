@@ -396,6 +396,7 @@ wss.on('connection', (ws, req) => {
       // Dragonfly is down does not have to wait for the next probe to find out.
       db: { up: dbUp, checkedAt: dbCheckedAt },
       stormCount: stormSummary.count,
+      stormLatest: stormSummary.latest,
     }));
   });
 

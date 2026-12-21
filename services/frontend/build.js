@@ -344,6 +344,18 @@ tr.retirement td:first-child { opacity:1; }
 .healthlink-bad  { background:#dc2626; }
 .healthlink-unknown { background:var(--dim); }
 
+/* Event Storm tab text: red and blinking while a breach is active (not dismissed,
+   last breach less than 10 minutes ago). Respects prefers-reduced-motion by keeping
+   the red colour and dropping the blink. */
+.storm-alert { color:var(--error) !important; font-weight:700; }
+@media (prefers-reduced-motion: no-preference) {
+  .storm-alert { animation:storm-blink 1s steps(2, start) infinite; }
+}
+@keyframes storm-blink {
+  0%, 100% { opacity:1; }
+  50%      { opacity:.25; }
+}
+
 /* Pulse only when everything is healthy.
 
    A slow, low-contrast pulse reads as "this path is live". Pulsing a FAILURE would

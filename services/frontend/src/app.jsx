@@ -828,6 +828,7 @@ function useSocket(config) {
   // the tab badge updates without opening the tab. The full list replaces it when
   // the tab is loaded (and the summary broadcast keeps it in step afterwards).
   const [stormCount, setStormCount] = useState(null);
+  const [stormLatest, setStormLatest] = useState(0);
 
   const [history, setHistory] = useState({
     events: [], loading: false, error: null, truncated: false,
@@ -1235,6 +1236,7 @@ function useSocket(config) {
     }
     if (frame.op === 'stormSummary') {
       if (Number.isFinite(frame.count)) setStormCount(frame.count);
+      if (Number.isFinite(frame.latest)) setStormLatest(frame.latest);
       return;
     }
     if (frame.op === 'stormDismissed') {
@@ -1245,6 +1247,7 @@ function useSocket(config) {
         if (!prev.events.some((e) => hashes.has(e.hash))) return prev;
         const events = prev.events.filter((e) => !hashes.has(e.hash));
         setStormCount(events.length);
+        setStormLatest(events.reduce((m, r) => Math.max(m, r.lastBreachAt || 0), 0));
         return { ...prev, events };
       });
       return;
@@ -1260,6 +1263,7 @@ function useSocket(config) {
         loadedAt: Date.now(),
       });
       setStormCount(rows.length);
+      setStormLatest(rows.reduce((m, r) => Math.max(m, r.lastBreachAt || 0), 0));
       return;
     }
     if (frame.op === 'columns') {
@@ -1364,6 +1368,7 @@ function useSocket(config) {
       // wait for the next probe tick to find out.
       if (frame.db && typeof frame.db.up === 'boolean') setDbUp(frame.db.up);
       if (Number.isFinite(frame.stormCount)) setStormCount(frame.stormCount);
+      if (Number.isFinite(frame.stormLatest)) setStormLatest(frame.stormLatest);
       return;
     }
     if (frame.op === 'journal') {
@@ -1922,7 +1927,7 @@ function useSocket(config) {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, stormCount, loadStormEvents, dismissStormEvents,
+    storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3315,7 +3320,7 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, stormCount, loadStormEvents, dismissStormEvents,
+    storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3326,6 +3331,17 @@ function App() {
     themePreference, darkMode, rowColor, setTheme, setRowColor, operatorName, setOperatorName,
     hiddenColumns, setHiddenColumns,
   } = usePreferences();
+  // A 5-second clock so the Event Storm breach indicator can expire ten minutes
+  // after the last detected breach without waiting for a new frame.
+  const [stormClock, setStormClock] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setStormClock(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, []);
+  const stormActive = (stormCount ?? storm.events.length) > 0
+    && stormLatest > 0
+    && (stormClock - stormLatest) < 10 * 60 * 1000;
+
   // Which tab is showing. Persisted as a workspace preference, in the same spirit
   // as the theme: reopening the app should land where the operator left off.
   const [tab, setTabState] = useState(() => {
@@ -3806,7 +3822,9 @@ function App() {
                   onClick={() => onTabClick(t.id)}
                   label={(
                     <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                      <span>{t.label}</span>
+                      <span className={t.id === 'storm' && stormActive ? 'storm-alert' : undefined}>
+                        {t.label}
+                      </span>
                       {count === null ? null : <Chip label={count} size="small" variant="outlined" />}
                     </Stack>
                   )}

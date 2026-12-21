@@ -19,15 +19,27 @@ const baseCfg = {
   stormWindowMs: 1000,
 };
 
-test('stormCounts groups by EVT_EventKey (the envelope type)', () => {
-  const counts = stormCounts([{ type: 'a' }, { type: 'a' }, { type: 'b' }, { type: '' }, {}]);
-  assert.equal(counts.get('a'), 2);
-  assert.equal(counts.get('b'), 1);
-  assert.equal(counts.size, 2);
+test('stormCounts groups by (device, event key), not by key alone', () => {
+  const counts = stormCounts([
+    { source: 'dev-a', type: 'check' },
+    { source: 'dev-a', type: 'check' },
+    { source: 'dev-b', type: 'check' },
+    { source: 'dev-a', type: 'other' },
+    { source: '', type: 'check' },
+    { source: 'dev-a', type: '' },
+  ]);
+  assert.equal(counts.size, 3, 'same event key on two devices is two buckets');
+  assert.equal(counts.get(stormKey('dev-a', 'check')).count, 2);
+  assert.equal(counts.get(stormKey('dev-b', 'check')).count, 1);
+  assert.equal(counts.get(stormKey('dev-a', 'other')).count, 1);
 });
 
-test('stormKey is prefixed by the event key verbatim', () => {
-  assert.equal(stormKey('check-023'), 'storm:check-023');
+test('stormKey hashes the pair and is stable and bounded', () => {
+  assert.match(stormKey('dev-a', 'check'), /^storm:[0-9a-f]{32}$/);
+  assert.equal(stormKey('dev-a', 'check'), stormKey('dev-a', 'check'));
+  assert.notEqual(stormKey('dev-a', 'check'), stormKey('dev-b', 'check'));
+  assert.notEqual(stormKey('dev-a', 'check'), stormKey('dev-a', 'other'));
+  assert.match(stormKey('x'.repeat(500), 'y'.repeat(500)), /^storm:[0-9a-f]{32}$/);
 });
 
 test('a batch under the limit is allowed', async () => {
@@ -36,36 +48,44 @@ test('a batch under the limit is allowed', async () => {
     seen = { key, count, window };
     return 30;
   });
-  const res = await checkStorm([{ type: 'check-1' }], baseCfg, v, log);
+  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], baseCfg, v, log);
   assert.deepEqual(res, { allowed: true });
-  assert.deepEqual(seen, { key: 'storm:check-1', count: 1, window: 1000 });
+  assert.deepEqual(seen, { key: stormKey('dev-a', 'check'), count: 1, window: 1000 });
 });
 
-test('exceeding the limit sheds with retry-after', async () => {
+test('exceeding the limit sheds with device, event key and retry-after', async () => {
   const v = fakeValkey(() => 101);
-  const res = await checkStorm([{ type: 'check-1' }], baseCfg, v, log);
+  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], baseCfg, v, log);
   assert.equal(res.allowed, false);
-  assert.equal(res.eventKey, 'check-1');
+  assert.equal(res.device, 'dev-a');
+  assert.equal(res.eventKey, 'check');
   assert.equal(res.retryAfterSec, 1);
 });
 
-test('each distinct event key is checked with its own count', async () => {
+test('each distinct pair is checked with its own count', async () => {
   const calls = [];
   const v = fakeValkey((key, count) => { calls.push([key, count]); return 1; });
-  await checkStorm([{ type: 'a' }, { type: 'a' }, { type: 'b' }], baseCfg, v, log);
-  assert.deepEqual(calls, [['storm:a', 2], ['storm:b', 1]]);
+  await checkStorm([
+    { source: 'dev-a', type: 'check' },
+    { source: 'dev-a', type: 'check' },
+    { source: 'dev-b', type: 'check' },
+  ], baseCfg, v, log);
+  assert.deepEqual(calls, [
+    [stormKey('dev-a', 'check'), 2],
+    [stormKey('dev-b', 'check'), 1],
+  ]);
 });
 
 test('disabled protection does no work and allows', async () => {
   let called = false;
   const v = fakeValkey(() => { called = true; return 999; });
-  const res = await checkStorm([{ type: 'a' }], { ...baseCfg, stormEnabled: false }, v, log);
+  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], { ...baseCfg, stormEnabled: false }, v, log);
   assert.deepEqual(res, { allowed: true });
   assert.equal(called, false);
 });
 
 test('fails open when Valkey cannot answer the check', async () => {
   const v = { async write() { throw new Error('ECONNREFUSED'); } };
-  const res = await checkStorm([{ type: 'a' }], baseCfg, v, log);
+  const res = await checkStorm([{ source: 'dev-a', type: 'check' }], baseCfg, v, log);
   assert.deepEqual(res, { allowed: true });
 });

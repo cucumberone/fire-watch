@@ -182,8 +182,9 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('retry-after', String(storm.retryAfterSec));
     json(res, 429, {
       error: 'storm_shed',
+      device: storm.device,
       eventKey: storm.eventKey,
-      message: `event key ${storm.eventKey} exceeds ${cfg.stormMaxPerWindow} events per ${cfg.stormWindowMs} ms`,
+      message: `device ${storm.device} event key ${storm.eventKey} exceeds ${cfg.stormMaxPerWindow} events per ${cfg.stormWindowMs} ms`,
     });
     return;
   }

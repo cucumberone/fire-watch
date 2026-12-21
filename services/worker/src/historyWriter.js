@@ -99,7 +99,8 @@ async function processBatch(entries) {
       if (now - lastCapacityCheck >= cfg.historyCapacityCheckMs) {
         lastCapacityCheck = now;
         try {
-          await db.enforceCapacity(cfg.historyMaxBytes);
+          const maxBytes = await db.readHistoryMaxBytes();
+          await db.enforceCapacity(maxBytes);
         } catch (err) {
           log.warn('history capacity check failed', { err: String(err) });
         }

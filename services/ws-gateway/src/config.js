@@ -79,19 +79,9 @@ export function loadConfig() {
     dbFailThreshold: int('FW_DB_FAIL_THRESHOLD', 3),
     pongTimeoutMs: int('FW_PONG_TIMEOUT_MS', 10000),
 
-    // Acks live on the alert hash, so they expire with it. Only extended, never
-    // created: an expired alert must not be resurrected as an ack-only entry.
-    alertTtlMs: int('FW_ALERT_TTL', 604800) * 1000,
-
-    // Operator journal.
-    //
-    // Lives on its own key, not on the alert hash: the fold owns that hash and
-    // rewrites it atomically, so a journal HSET into it would race the fold.
-    journalMaxEntries: int('FW_JOURNAL_MAX', 200),
-    // Same retention as the alert it annotates. A journal that outlived its alert
-    // would be an orphan list nothing can reach, and one that expired sooner would
-    // lose notes about incidents still on the board.
-    journalTtlMs: int('FW_JOURNAL_TTL', 604800) * 1000,
+    // Acks and journal notes expire with the record they belong to. Their TTL and
+    // the journal's per-incident cap live in PostgreSQL `configuration.retention`
+    // and are refreshed into the in-memory runtime config below.
 
     // The INGEST stream, used only by an operator close.
     //

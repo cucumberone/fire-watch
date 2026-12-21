@@ -72,12 +72,6 @@ spec:
             - { name: FW_STORM_PROBE_MS,  value: "3000" }
             - { name: FW_DB_FAIL_THRESHOLD, value: "3" }
 
-            # Operator journal: cap on notes kept per incident, and retention.
-            # Trimmed on every append rather than by a timer, and the TTL matches the
-            # alert hash so a journal cannot outlive the alert it annotates.
-            - { name: FW_JOURNAL_MAX,     value: "200" }
-            - { name: FW_JOURNAL_TTL,     value: "604800" }
-
             # The INGEST stream. Used only by an operator close, which appends a
             # real event so the worker folds it like any other — instead of the
             # gateway writing the hash through a second, drift-prone code path.

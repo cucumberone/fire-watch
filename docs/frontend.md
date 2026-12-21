@@ -290,17 +290,16 @@ Two more tables have their own fixed columns:
 | Severity | Device |
 | Received | Event key |
 | Summary | Configured (`limit / windowMs`) |
-| Key | Peak |
-| | Shed |
-| | Last breach |
+| Device | Peak |
+| Event key | Shed |
+| Key | Last breach |
 | | Action (Dismiss) |
 
 **The alert table has no Key column.** It used to be last, on the reasoning that a
 stable identifier is read once rather than scanned — but that argued for moving it,
 not for keeping it. The value is an opaque 32-hex hash of the condition: an address,
 not information. Every action that needs it (close, ack, journal) holds it on the
-row, and the **inspector** still shows it as its first field. History shows it in
-the `Key` column; Event Storm shows device and event key as separate columns.
+row, and the **inspector** still shows it as its first field. History shows device, event key and the condition key (`Key`) as separate columns; Event Storm shows device and event key as separate columns.
 
 `lib.test.js` asserts that the header list, the row's `<td>` count and the width
 array stay in step, because a half-edit here shifts every cell under the wrong
@@ -845,7 +844,7 @@ after the heading and chip were removed there was nothing left in it — an empt
 band of vertical space above the data. **Live events** kept its row for the
 `N of last 500` chip, which is NOT redundant with the badge: it carries the buffer
 LIMIT, the difference between "all of it" and "the newest slice", which matters when
-reading a tail. **All events** keeps a row for its own controls, and **Event Storm** has a description plus a `Refresh` button; **History** has its own window / severity / page-size / refresh row.
+reading a tail. **All events** keeps a row for its own controls, and **Event Storm** has a description plus a `Refresh` button; **History** has its own window / custom date-time range / severity / page-size / refresh row.
 
 **The refresh button belongs next to the control it re-runs**, not pushed to the far
 right. On All events that is the window picker and the severity filter: the button

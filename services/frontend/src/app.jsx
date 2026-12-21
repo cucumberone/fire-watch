@@ -77,6 +77,9 @@ import {
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
   mergeStormConfig,
+  toDateTimeLocalValue,
+  fromDateTimeLocalValue,
+  isValidHistoryRange,
 } from './lib.js';
 
 const EVENT_LIMIT = 500;
@@ -88,6 +91,13 @@ const MSG_MAX_BYTES = 1048576;
 // FW_MAX_ALERT_QUERY limit so a large alert table degrades to "acks refresh a
 // little later" instead of erroring (docs/acknowledge.md §5).
 const MAX_ACK_KEYS = 200;
+
+function formatShortDateTime(ms) {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
 /**
  * Longest journal note, in characters.
@@ -142,14 +152,14 @@ const ALL_EVENT_COLS = ['Severity', 'State', 'First occurrence', 'Last occurrenc
 // what the broker handed us rather than what the dedup decided. A `CLOSE` that the
 // watermark rejects still appears here — which is exactly how "did it arrive twice"
 // becomes answerable.
-const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Key'];
+const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Device', 'Event key', 'Key'];
 
 // The Event Storm tab: one row per breaching (device, event key) pair, newest
 // breach first. Event key and device are separate columns; the configured
 // limit/window recorded at breach time is shown alongside the observed peak.
 const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'];
 const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190, 110];
-const HISTORY_DEFAULT_W = [96, 172, 380, 240];
+const HISTORY_DEFAULT_W = [96, 172, 380, 160, 220, 240];
 
 /**
  * Page sizes offered by the History tab.
@@ -845,7 +855,7 @@ function useSocket(config) {
 
   const [history, setHistory] = useState({
     events: [], loading: false, error: null, truncated: false,
-    range: '24h', loadedAt: null,
+    range: '24h', customRange: false, sinceMs: null, untilMs: null, loadedAt: null,
     // How many arrivals the WINDOW held when the last query answered. `null` until
     // one has, because "we have not asked" is not "there are none".
     total: null,
@@ -1236,6 +1246,9 @@ function useSocket(config) {
         error: null,
         truncated: Boolean(frame.truncated),
         range: frame.range || prev.range,
+        customRange: Boolean(frame.customRange),
+        sinceMs: Number.isFinite(frame.sinceMs) ? frame.sinceMs : prev.sinceMs,
+        untilMs: Number.isFinite(frame.untilMs) ? frame.untilMs : prev.untilMs,
         // The server's window total, not the page size. Falling back to the page
         // length would claim the window holds exactly what we can see, which is the
         // opposite of what `truncated` means.
@@ -1959,16 +1972,20 @@ function useSocket(config) {
    * describe the SAME set the table shows; filtering a page client-side would let
    * the badge say 3 while the table held 3 of 40.
    */
-  const loadHistory = useCallback((range, { key = null, limit = null } = {}) => {
+  const loadHistory = useCallback((range, { key = null, limit = null, sinceMs = null, untilMs = null } = {}) => {
     const ws = wsRef.current;
     const nextRange = range || '24h';
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setNotice('not connected — history not requested');
       return;
     }
+    const custom = Number.isFinite(sinceMs) && Number.isFinite(untilMs);
     setHistory((prev) => ({
       ...prev,
-      range: nextRange,
+      range: custom ? 'custom' : nextRange,
+      customRange: custom,
+      sinceMs: custom ? sinceMs : null,
+      untilMs: custom ? untilMs : null,
       // The page size is recorded immediately so the picker shows what was asked
       // for even while the reply is in flight.
       limit: limit ?? prev.limit,
@@ -1976,7 +1993,13 @@ function useSocket(config) {
       error: null,
       total: null,
     }));
-    const frame = { op: 'history', range: nextRange, limit: limit ?? undefined };
+    const frame = { op: 'history', limit: limit ?? undefined };
+    if (custom) {
+      frame.sinceMs = sinceMs;
+      frame.untilMs = untilMs;
+    } else {
+      frame.range = nextRange;
+    }
     if (key) frame.key = key;
     ws.send(JSON.stringify(frame));
   }, []);
@@ -2534,6 +2557,8 @@ function HistoryRow({ evt, onContextMenu }) {
       <td className="summary">
         {evt.summary || <span className="dim">—</span>}
       </td>
+      <td className="mono dim nowrap">{evt.device || evt.source || '—'}</td>
+      <td className="mono dim nowrap">{evt.eventKey || evt.type || '—'}</td>
       <td className="mono nowrap" title={evt.id ? `message id ${evt.id}` : undefined}>
         {evt.key}
       </td>
@@ -3791,6 +3816,18 @@ function App() {
   // (1000 rows) so a round trip per keystroke would only make typing feel broken.
   const [historyFilter, setHistoryFilter] = useState('');
   const [historySeverity, setHistorySeverity] = useState('');
+  const nowMs = Date.now();
+  const [historyCustomOpen, setHistoryCustomOpen] = useState(false);
+  const [historySince, setHistorySince] = useState(() => toDateTimeLocalValue(nowMs - 24 * 60 * 60 * 1000));
+  const [historyUntil, setHistoryUntil] = useState(() => toDateTimeLocalValue(nowMs));
+  useEffect(() => {
+    if (!historyCustomOpen) return;
+    if (Number.isFinite(history.sinceMs)) setHistorySince(toDateTimeLocalValue(history.sinceMs));
+    if (Number.isFinite(history.untilMs)) setHistoryUntil(toDateTimeLocalValue(history.untilMs));
+  }, [historyCustomOpen]);
+  const historySinceMs = fromDateTimeLocalValue(historySince);
+  const historyUntilMs = fromDateTimeLocalValue(historyUntil);
+  const historyCustomValid = isValidHistoryRange(historySinceMs, historyUntilMs);
   const historyRows = useMemo(
     () => filterEvents(history.events, historyFilter, historySeverity),
     [history.events, historyFilter, historySeverity],
@@ -3873,11 +3910,14 @@ function App() {
     if (status !== 'connected') return;
     // `tabNonce` for the same reason as All events: a click on the tab that is
     // already showing must re-read, and the rest of the signature cannot change.
-    const sig = `${status}|${history.range}|${history.limit}|${tabNonce}`;
+    const sig = `${status}|${history.customRange ? `${history.sinceMs}|${history.untilMs}` : history.range}|${history.limit}|${tabNonce}`;
     if (historyReqRef.current === sig) return;
     historyReqRef.current = sig;
-    loadHistory(history.range, { limit: history.limit });
-  }, [tab, tabNonce, status, history.range, history.limit, loadHistory]);
+    loadHistory(history.range, {
+      limit: history.limit,
+      ...(history.customRange ? { sinceMs: history.sinceMs, untilMs: history.untilMs } : {}),
+    });
+  }, [tab, tabNonce, status, history.range, history.customRange, history.sinceMs, history.untilMs, history.limit, loadHistory]);
 
   // Snapshot on the transition into pause, so the frozen list is exactly what
   // was on screen at that moment and does not creep forward.
@@ -4905,12 +4945,21 @@ function App() {
             <Select
               labelId="hist-range-label"
               label="Window"
-              value={history.range}
-              onChange={(e) => setHistoryQuery({ range: e.target.value })}
+              value={history.customRange ? 'custom' : history.range}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === 'custom') {
+                  setHistoryCustomOpen(true);
+                  return;
+                }
+                setHistoryCustomOpen(false);
+                setHistoryQuery({ range: value, customRange: false, sinceMs: null, untilMs: null });
+              }}
             >
               {HISTORY_RANGES.map((r) => (
                 <MenuItem key={r.id} value={r.id}>{r.label}</MenuItem>
               ))}
+              <MenuItem value="custom">custom range…</MenuItem>
             </Select>
           </FormControl>
           <FormControl sx={{ width: 150, flex: '0 0 auto' }}>
@@ -4978,7 +5027,10 @@ function App() {
                 startIcon={history.loading
                   ? <CircularProgress size={14} />
                   : <RefreshIcon />}
-                onClick={() => loadHistory(history.range, { limit: history.limit })}
+                onClick={() => loadHistory(history.range, {
+                  limit: history.limit,
+                  ...(history.customRange ? { sinceMs: history.sinceMs, untilMs: history.untilMs } : {}),
+                })}
                 disabled={history.loading}
                 aria-label="Reload history"
                 sx={{ flex: '0 0 auto', whiteSpace: 'nowrap' }}
@@ -4988,6 +5040,83 @@ function App() {
             </span>
           </Tooltip>
         </Stack>
+
+        {!historyCustomOpen && history.customRange
+          && Number.isFinite(history.sinceMs) && Number.isFinite(history.untilMs) ? (
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+            <Typography variant="body2" color="text.secondary">
+              Custom range: {formatShortDateTime(history.sinceMs)} → {formatShortDateTime(history.untilMs)}
+            </Typography>
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => setHistoryCustomOpen(true)}
+            >
+              Edit
+            </Button>
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => {
+                setHistoryCustomOpen(false);
+                setHistoryQuery({ range: '24h', customRange: false, sinceMs: null, untilMs: null });
+              }}
+            >
+              Clear
+            </Button>
+          </Stack>
+        ) : null}
+
+        {historyCustomOpen ? (
+          <Stack direction="row" spacing={1}
+                 sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
+            <TextField
+              type="datetime-local"
+              label="From"
+              value={historySince}
+              onChange={(e) => setHistorySince(e.target.value)}
+              slotProps={{ inputLabel: { shrink: true },
+                           htmlInput: { 'aria-label': 'History from date and time' } }}
+              sx={{ width: 220 }}
+            />
+            <TextField
+              type="datetime-local"
+              label="To"
+              value={historyUntil}
+              onChange={(e) => setHistoryUntil(e.target.value)}
+              slotProps={{ inputLabel: { shrink: true },
+                           htmlInput: { 'aria-label': 'History to date and time' } }}
+              sx={{ width: 220 }}
+            />
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!historyCustomValid}
+              onClick={() => {
+                setHistoryQuery({
+                  customRange: true,
+                  sinceMs: historySinceMs,
+                  untilMs: historyUntilMs,
+                });
+                setHistoryCustomOpen(false);
+              }}
+            >
+              Apply range
+            </Button>
+            <Button
+              variant="text"
+              size="small"
+              onClick={() => setHistoryCustomOpen(false)}
+            >
+              Hide
+            </Button>
+            {!historyCustomValid ? (
+              <Typography variant="body2" color="error">
+                From must be earlier than or equal to To.
+              </Typography>
+            ) : null}
+          </Stack>
+        ) : null}
 
         {history.error ? (
           <MuiAlert severity="error">History failed: {history.error}</MuiAlert>

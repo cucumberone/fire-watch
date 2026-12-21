@@ -6,7 +6,8 @@
  *   configuration.columns           EVT_* key -> label / asColumn / locked
  *   configuration.severity_colors   severity -> hex colour
  *   configuration.ingest_schema     live ingest contract + identifier keys
- *   configuration.retention         event TTL days + history retention days
+ *   configuration.retention         event TTL days, history retention days,
+ *                                   history capacity guard, journal notes cap
  *   configuration.storm             Event Storm protection settings
  *
  * The gateway is the only writer; the worker and ingress read the same tables.
@@ -39,9 +40,13 @@ CREATE TABLE IF NOT EXISTS configuration.retention (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   event_ttl_days integer NOT NULL DEFAULT 7 CHECK (event_ttl_days > 0),
   history_ttl_days integer NOT NULL DEFAULT 365 CHECK (history_ttl_days > 0),
+  history_max_bytes bigint NOT NULL DEFAULT 83886080 CHECK (history_max_bytes > 0),
+  journal_max_entries integer NOT NULL DEFAULT 200 CHECK (journal_max_entries > 0),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO configuration.retention (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE configuration.retention ADD COLUMN IF NOT EXISTS history_max_bytes bigint NOT NULL DEFAULT 83886080;
+ALTER TABLE configuration.retention ADD COLUMN IF NOT EXISTS journal_max_entries integer NOT NULL DEFAULT 200;
 CREATE TABLE IF NOT EXISTS configuration.storm (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   enabled boolean NOT NULL DEFAULT true,
@@ -59,6 +64,8 @@ CREATE TABLE IF NOT EXISTS configuration.migrations (
 
 const DEFAULT_EVENT_TTL_DAYS = 7;
 const DEFAULT_HISTORY_TTL_DAYS = 365;
+export const DEFAULT_HISTORY_MAX_BYTES = 80 * 1024 * 1024;
+export const DEFAULT_JOURNAL_MAX_ENTRIES = 200;
 export const DEFAULT_STORM_CONFIG = {
   enabled: true,
   maxPerWindow: 100,
@@ -193,9 +200,15 @@ export class ConfigDb {
   async _readRetention() {
     await this.ensureSchema();
     const res = await this.pool.query(
-      `SELECT event_ttl_days, history_ttl_days FROM configuration.retention WHERE id = 1`,
+      `SELECT event_ttl_days, history_ttl_days, history_max_bytes, journal_max_entries
+         FROM configuration.retention WHERE id = 1`,
     );
-    return res.rows[0] || { event_ttl_days: DEFAULT_EVENT_TTL_DAYS, history_ttl_days: DEFAULT_HISTORY_TTL_DAYS };
+    return res.rows[0] || {
+      event_ttl_days: DEFAULT_EVENT_TTL_DAYS,
+      history_ttl_days: DEFAULT_HISTORY_TTL_DAYS,
+      history_max_bytes: DEFAULT_HISTORY_MAX_BYTES,
+      journal_max_entries: DEFAULT_JOURNAL_MAX_ENTRIES,
+    };
   }
 
   async readEventTtlDays() {
@@ -230,6 +243,42 @@ export class ConfigDb {
     await this.pool.query(
       `UPDATE configuration.retention SET history_ttl_days = $1, updated_at = now() WHERE id = 1`,
       [days],
+    );
+    return true;
+  }
+
+  async readHistoryMaxBytes() {
+    const row = await this._readRetention();
+    const bytes = Number(row.history_max_bytes);
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+      throw new Error(`invalid stored history max bytes: ${row.history_max_bytes}`);
+    }
+    return bytes;
+  }
+
+  async writeHistoryMaxBytes(bytes) {
+    await this.ensureSchema();
+    await this.pool.query(
+      `UPDATE configuration.retention SET history_max_bytes = $1, updated_at = now() WHERE id = 1`,
+      [bytes],
+    );
+    return true;
+  }
+
+  async readJournalMaxEntries() {
+    const row = await this._readRetention();
+    const maxEntries = Number(row.journal_max_entries);
+    if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
+      throw new Error(`invalid stored journal max entries: ${row.journal_max_entries}`);
+    }
+    return maxEntries;
+  }
+
+  async writeJournalMaxEntries(maxEntries) {
+    await this.ensureSchema();
+    await this.pool.query(
+      `UPDATE configuration.retention SET journal_max_entries = $1, updated_at = now() WHERE id = 1`,
+      [maxEntries],
     );
     return true;
   }

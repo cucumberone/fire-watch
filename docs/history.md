@@ -179,12 +179,16 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 |---|---|
 | Severity | the arrival's own severity, coloured the same way as everywhere else (`colourSeverity`) |
 | **Received** | the arrival timestamp (`brokerTs`, from the stream entry ID) — when *we* saw it, not when the source claims it fired |
-| **Summary**, **Key** | the arrival's summary, and the condition it belongs to (`Key` carries the producer message id as a tooltip) |
+| **Summary** | the arrival's message summary |
+| **Device** | `EVT_Device` / the record's `source` |
+| **Event key** | `EVT_EventKey` / the record's `type` |
+| **Key** | the condition it belongs to (`Key` carries the producer message id as a tooltip) |
 
-The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`3d`), a Severity
-filter, a Show page-size picker (50/100/200) and a Refresh button. Right-clicking a
-row opens the inspector (Information and Journal); there is no selection or bulk
-action.
+The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`30d`/`365d` or **custom
+range…**), a Severity filter, a Show page-size picker (50/100/200) and a Refresh
+button. The custom range opens From/To `datetime-local` pickers and sends explicit
+`sinceMs`/`untilMs` to the gateway. Right-clicking a row opens the inspector
+(Information and Journal); there is no selection or bulk action.
 
 No State column and no Count: an arrival has no state, and a per-arrival count
 would be a constant 1. No Result column either — see §2.1.
@@ -242,6 +246,7 @@ query. `total` still reports the whole window, so the notice can say
 ```json
 {"op":"history","range":"24h"}
 {"op":"history","range":"1h","key":"<32-hex>","limit":500}
+{"op":"history","sinceMs":1762000000000,"untilMs":1762003600000,"limit":500}
 ```
 
 | Field | Default | Note |

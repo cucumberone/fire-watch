@@ -60,6 +60,9 @@ import {
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
   mergeStormConfig,
+  toDateTimeLocalValue,
+  fromDateTimeLocalValue,
+  isValidHistoryRange,
   cleanHexColor,
   contrastText,
   blendHex,
@@ -1470,10 +1473,10 @@ test('the query-backed tab effects key on the nonce', () => {
   // which is exactly how the pane kept stale rows.
   assert.match(appSrc, /const sig = `\$\{status\}\|\$\{allEvents\.range\}\|\$\{tabNonce\}`/,
     'the All events signature must include tabNonce');
-  assert.match(appSrc, /const sig = `\$\{status\}\|\$\{history\.range\}\|\$\{history\.limit\}\|\$\{tabNonce\}`/,
-    'the History signature must include tabNonce');
+  assert.match(appSrc, /const sig = `\$\{status\}\|\$\{history\.customRange \? `\$\{history\.sinceMs\}\|\$\{history\.untilMs\}` : history\.range\}\|\$\{history\.limit\}\|\$\{tabNonce\}`/,
+    'the History signature must include tabNonce and the custom range');
   assert.match(appSrc, /\}, \[tab, tabNonce, status, allEvents\.range, loadAllEvents\]\);/);
-  assert.match(appSrc, /\}, \[tab, tabNonce, status, history\.range, history\.limit, loadHistory\]\);/);
+  assert.match(appSrc, /\}, \[tab, tabNonce, status, history\.range, history\.customRange, history\.sinceMs, history\.untilMs, history\.limit, loadHistory\]\);/);
 });
 
 test('changing the window does not fetch on its own', () => {
@@ -1484,8 +1487,10 @@ test('changing the window does not fetch on its own', () => {
     'the Window picker must only set state');
   assert.doesNotMatch(appSrc, /onChange=\{\(e\) => loadAllEvents\(e\.target\.value\)\}/,
     'the Window picker must not fetch directly');
-  // History already worked this way; keep the two symmetric.
-  assert.match(appSrc, /onChange=\{\(e\) => setHistoryQuery\(\{ range: e\.target\.value \}\)\}/);
+  // History also records the range in state; the custom menu item opens the
+  // date picker instead of issuing a query immediately.
+  assert.match(appSrc, /if \(value === 'custom'\) \{\n\s+setHistoryCustomOpen\(true\);/);
+  assert.match(appSrc, /setHistoryQuery\(\{ range: value, customRange: false, sinceMs: null, untilMs: null \}\)/);
 });
 
 // ---------------------------------------------- All events counts CONDITIONS

@@ -377,10 +377,13 @@ row.)
 ```json
 {"op":"history","range":"24h"}
 {"op":"history","range":"1h","key":"<32-hex>","limit":500}
-{"op":"history","events":[ … ],"total":128,"range":"24h","truncated":false,"sinceMs":…}
+{"op":"history","sinceMs":1762000000000,"untilMs":1762003600000,"limit":500}
+{"op":"history","events":[ … ],"total":128,"range":"24h","customRange":false,"truncated":false,"sinceMs":…}
 ```
 
-Ranges include `365d` for the one-year default history retention. `key` narrows to one
+Ranges include `365d` for the one-year default history retention. Custom queries pass
+both `sinceMs` and `untilMs` (epoch ms), which override `range`; the reply carries
+`range: "custom"` and `customRange: true`. `key` narrows to one
 condition and is REJECTED when malformed rather than ignored — silently returning
 the whole window would show rows that do not belong to the incident asked about.
 Without `key`, `total` is a `ZCOUNT` over the whole window; with `key` set, the

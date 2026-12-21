@@ -43,7 +43,6 @@ export function loadConfig() {
     historyWriterClaimIdleMs: int('FW_HISTORY_WRITER_CLAIM_IDLE_MS', 60000),
     historyWriterClaimIntervalMs: int('FW_HISTORY_WRITER_CLAIM_INTERVAL_MS', 30000),
     historyCapacityCheckMs: int('FW_HISTORY_CAPACITY_CHECK_MS', 60000),
-    historyMaxBytes: int('FW_HISTORY_MAX_BYTES', 80 * 1024 * 1024),
     historyHealthPort: int('FW_HISTORY_HEALTH_PORT', 8081),
     pgHost: optional('PGHOST', 'history-db'),
     pgPort: int('PGPORT', 5432),

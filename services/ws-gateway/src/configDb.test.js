@@ -10,7 +10,12 @@ function fakePg({ historySettings = null } = {}) {
     columns: new Map(),
     colors: new Map(),
     ingest: null,
-    retention: { event_ttl_days: 7, history_ttl_days: 365 },
+    retention: {
+      event_ttl_days: 7,
+      history_ttl_days: 365,
+      history_max_bytes: 83886080,
+      journal_max_entries: 200,
+    },
     storm: { enabled: true, max_per_window: 100, window_ms: 1000, record_ttl_ms: 3600000 },
     migrations: new Set(),
     historySettings,
@@ -66,6 +71,9 @@ function fakePg({ historySettings = null } = {}) {
       return { rows: state.ingest ? [{ id: 1 }] : [] };
     }
 
+    if (q.includes('SELECT event_ttl_days, history_ttl_days, history_max_bytes, journal_max_entries FROM configuration.retention')) {
+      return { rows: [state.retention] };
+    }
     if (q.includes('SELECT event_ttl_days, history_ttl_days FROM configuration.retention')) {
       return { rows: [state.retention] };
     }
@@ -75,6 +83,14 @@ function fakePg({ historySettings = null } = {}) {
     }
     if (q.startsWith('UPDATE configuration.retention SET history_ttl_days')) {
       state.retention = { ...state.retention, history_ttl_days: params[0] };
+      return { rows: [] };
+    }
+    if (q.startsWith('UPDATE configuration.retention SET history_max_bytes')) {
+      state.retention = { ...state.retention, history_max_bytes: params[0] };
+      return { rows: [] };
+    }
+    if (q.startsWith('UPDATE configuration.retention SET journal_max_entries')) {
+      state.retention = { ...state.retention, journal_max_entries: params[0] };
       return { rows: [] };
     }
 

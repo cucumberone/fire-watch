@@ -171,7 +171,6 @@ spec:
             - { name: FW_HISTORY_WRITER_CLAIM_IDLE_MS, value: "60000" }
             - { name: FW_HISTORY_WRITER_CLAIM_INTERVAL_MS, value: "30000" }
             - { name: FW_HISTORY_CAPACITY_CHECK_MS, value: "60000" }
-            - { name: FW_HISTORY_MAX_BYTES, value: "83886080" }
             - { name: FW_HISTORY_HEALTH_PORT, value: "8081" }
             - { name: PGHOST, value: history-db }
             - { name: PGPORT, value: "5432" }

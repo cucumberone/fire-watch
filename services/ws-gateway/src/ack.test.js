@@ -185,6 +185,28 @@ test('history rejects the wrong op', () => {
   assert.equal(validateHistoryQuery(null).code, 'bad_op');
 });
 
+test('history accepts an explicit custom range and clamps it to now', () => {
+  const now = 100000;
+  const v = validateHistoryQuery(
+    { op: 'history', sinceMs: 50000, untilMs: 120000, limit: 50 },
+    { now },
+  );
+  assert.equal(v.ok, true);
+  assert.equal(v.customRange, true);
+  assert.equal(v.range, 'custom');
+  assert.equal(v.sinceMs, 50000);
+  assert.equal(v.untilMs, now);
+  assert.equal(v.limit, 50);
+});
+
+test('history rejects partial, inverted, or non-numeric custom ranges', () => {
+  const now = 100000;
+  assert.equal(validateHistoryQuery({ op: 'history', sinceMs: 50000 }, { now }).code, 'bad_range');
+  assert.equal(validateHistoryQuery({ op: 'history', untilMs: 50000 }, { now }).code, 'bad_range');
+  assert.equal(validateHistoryQuery({ op: 'history', sinceMs: 'x', untilMs: 50000 }, { now }).code, 'bad_range');
+  assert.equal(validateHistoryQuery({ op: 'history', sinceMs: 80000, untilMs: 50000 }, { now }).code, 'bad_range');
+});
+
 // ------------------------------------------------- operator close AS AN EVENT
 test('the injected close event hashes back onto the SAME condition', () => {
   // THE PROPERTY THIS WHOLE FEATURE RESTS ON. The record key is

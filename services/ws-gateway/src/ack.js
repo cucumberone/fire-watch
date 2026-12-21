@@ -460,6 +460,31 @@ export function validateHistoryQuery(frame, { maxLimit = MAX_HISTORY_LIMIT, now 
     return { ok: false, code: 'bad_op', message: 'expected {"op":"history"}' };
   }
 
+  // A custom picker provides `sinceMs`/`untilMs` explicitly. Those win over the
+  // preset `range`; the range remains the default and the fallback for old clients.
+  let customRange = false;
+  let sinceMs = null;
+  let untilMs = null;
+  if (frame.sinceMs !== undefined || frame.untilMs !== undefined) {
+    if (!Number.isFinite(frame.sinceMs) || !Number.isFinite(frame.untilMs)) {
+      return {
+        ok: false,
+        code: 'bad_range',
+        message: 'sinceMs and untilMs must both be finite numbers',
+      };
+    }
+    sinceMs = Math.max(0, Math.floor(frame.sinceMs));
+    untilMs = Math.min(now, Math.floor(frame.untilMs));
+    if (sinceMs > untilMs) {
+      return {
+        ok: false,
+        code: 'bad_range',
+        message: 'sinceMs must be earlier than or equal to untilMs',
+      };
+    }
+    customRange = true;
+  }
+
   const range = typeof frame.range === 'string' && HISTORY_RANGES[frame.range]
     ? frame.range
     : '24h';
@@ -485,11 +510,12 @@ export function validateHistoryQuery(frame, { maxLimit = MAX_HISTORY_LIMIT, now 
 
   return {
     ok: true,
-    range,
+    range: customRange ? 'custom' : range,
+    customRange,
     limit,
     key,
-    sinceMs: now - HISTORY_RANGES[range],
-    untilMs: now,
+    sinceMs: customRange ? sinceMs : now - HISTORY_RANGES[range],
+    untilMs: customRange ? untilMs : now,
   };
 }
 

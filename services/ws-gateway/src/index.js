@@ -49,6 +49,9 @@ import {
   validateJournalQuery,
   journalEntryFrame,
   journalListFrame,
+  journalConfigFrame,
+  validateSetJournalConfig,
+  DEFAULT_JOURNAL_MAX_ENTRIES,
 } from './journal.js';
 import {
   COLUMN_DEFAULTS,
@@ -68,6 +71,8 @@ import {
 import {
   historyRetentionFrame,
   validateSetHistoryRetention,
+  historyMaxBytesFrame,
+  validateSetHistoryMaxBytes,
 } from './historyRetention.js';
 import {
   STORM_DEFAULTS,
@@ -84,6 +89,16 @@ import {
 
 const cfg = loadConfig();
 const log = createLogger(cfg.logLevel);
+
+// Shared retention settings, refreshed from PostgreSQL configuration.retention.
+// The alert hash and the event record are the same key, so the alert/ack TTL is
+// the event TTL; journal notes follow the same window so they cannot outlive the
+// incident they annotate.
+const retention = {
+  alertTtlMs: 604800 * 1000,
+  journalTtlMs: 604800 * 1000,
+  journalMaxEntries: DEFAULT_JOURNAL_MAX_ENTRIES,
+};
 
 /**
  * This pod's identity, used to recognise our own pub/sub broadcasts.
@@ -343,6 +358,26 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (frame.op === 'historyMaxBytes') {
+      await handleHistoryMaxBytesRead(send);
+      return;
+    }
+
+    if (frame.op === 'setHistoryMaxBytes') {
+      await handleSetHistoryMaxBytes(frame, send);
+      return;
+    }
+
+    if (frame.op === 'journalConfig') {
+      await handleJournalConfigRead(send);
+      return;
+    }
+
+    if (frame.op === 'setJournalConfig') {
+      await handleSetJournalConfig(frame, send);
+      return;
+    }
+
     if (frame.op === 'journal') {
       await handleJournalAppend(conn, frame, send);
       return;
@@ -477,7 +512,7 @@ async function handleAck(conn, frame, send) {
   const bareKey = verdict.key;
   let result;
   try {
-    result = await reader.ackAlert(bareKey, verdict.by, Date.now(), cfg.alertTtlMs);
+    result = await reader.ackAlert(bareKey, verdict.by, Date.now(), retention.alertTtlMs);
   } catch (err) {
     log.error('ack write failed', { key: verdict.key, err: String(err) });
     send(JSON.stringify({
@@ -618,7 +653,7 @@ async function handleClose(conn, frame, send) {
     });
     let result;
     try {
-      result = await reader.closeAlert(bareKey, verdict.by, nowMs, cfg.alertTtlMs);
+      result = await reader.closeAlert(bareKey, verdict.by, nowMs, retention.alertTtlMs);
     } catch (err) {
       log.error('close write failed', { key: bareKey, err: String(err) });
       send(JSON.stringify({
@@ -1221,6 +1256,8 @@ async function handleSetEventTtl(frame, send) {
     return;
   }
 
+  retention.alertTtlMs = verdict.days * 86400 * 1000;
+  retention.journalTtlMs = retention.alertTtlMs;
   log.info('event TTL updated', { by: verdict.by, days: verdict.days });
   send(eventTtlFrame(verdict.days));
   try {
@@ -1244,6 +1281,114 @@ async function handleHistoryRetentionRead(send) {
       code: 'history_retention_read_failed',
       message: 'could not read the history retention setting',
     }));
+  }
+}
+
+async function handleHistoryMaxBytesRead(send) {
+  try {
+    send(historyMaxBytesFrame(await configDb.readHistoryMaxBytes()));
+  } catch (err) {
+    log.warn('history max bytes read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'history_max_bytes_read_failed',
+      message: 'could not read the history capacity setting',
+    }));
+  }
+}
+
+async function handleSetHistoryMaxBytes(frame, send) {
+  const verdict = validateSetHistoryMaxBytes(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+  try {
+    await configDb.writeHistoryMaxBytes(verdict.bytes);
+  } catch (err) {
+    log.error('history max bytes write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'history_max_bytes_failed',
+      message: 'could not save the history capacity setting, retry',
+    }));
+    return;
+  }
+  log.info('history max bytes updated', { by: verdict.by, bytes: verdict.bytes });
+  send(historyMaxBytesFrame(verdict.bytes));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'historyMaxBytes',
+      origin: POD_NAME,
+      bytes: verdict.bytes,
+    }));
+  } catch (err) {
+    log.error('history max bytes broadcast failed after a durable write', { err: String(err) });
+  }
+}
+
+async function handleJournalConfigRead(send) {
+  try {
+    send(journalConfigFrame(await configDb.readJournalMaxEntries()));
+  } catch (err) {
+    log.warn('journal config read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'journal_config_read_failed',
+      message: 'could not read the journal configuration',
+    }));
+  }
+}
+
+async function handleSetJournalConfig(frame, send) {
+  const verdict = validateSetJournalConfig(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+  try {
+    await configDb.writeJournalMaxEntries(verdict.maxEntries);
+  } catch (err) {
+    log.error('journal config write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'journal_config_failed',
+      message: 'could not save the journal configuration, retry',
+    }));
+    return;
+  }
+  retention.journalMaxEntries = verdict.maxEntries;
+  log.info('journal configuration updated', { by: verdict.by, maxEntries: verdict.maxEntries });
+  send(journalConfigFrame(verdict.maxEntries));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'journalConfig',
+      origin: POD_NAME,
+      maxEntries: verdict.maxEntries,
+    }));
+  } catch (err) {
+    log.error('journal config broadcast failed after a durable write', { err: String(err) });
+  }
+}
+
+async function refreshRetention() {
+  try {
+    const [days, journalMaxEntries] = await Promise.all([
+      configDb.readEventTtlDays(),
+      configDb.readJournalMaxEntries(),
+    ]);
+    const ttlMs = days * 86400 * 1000;
+    if (retention.alertTtlMs !== ttlMs || retention.journalTtlMs !== ttlMs) {
+      retention.alertTtlMs = ttlMs;
+      retention.journalTtlMs = ttlMs;
+      log.info('event retention applied to gateway', { days });
+    }
+    if (retention.journalMaxEntries !== journalMaxEntries) {
+      retention.journalMaxEntries = journalMaxEntries;
+      log.info('journal max entries applied', { maxEntries: journalMaxEntries });
+    }
+  } catch (err) {
+    log.warn('retention setting read failed; keeping current values', { err: String(err) });
   }
 }
 
@@ -1398,6 +1543,7 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
     op: 'history',
     events: rows,
     range: verdict.range,
+    customRange: verdict.customRange,
     // How many arrivals the WINDOW holds, which is not how many this reply
     // carries. The badge needs the former, or it reports "rows I happened to
     // fetch" — 0 before the tab is opened.
@@ -1491,8 +1637,8 @@ async function handleJournalAppend(conn, frame, send) {
     result = await reader.appendJournal(
       verdict.key,
       entry,
-      cfg.journalTtlMs,
-      cfg.journalMaxEntries,
+      retention.journalTtlMs,
+      retention.journalMaxEntries,
     );
   } catch (err) {
     log.warn('journal append failed', { key: verdict.key, err: String(err) });
@@ -1514,7 +1660,7 @@ async function handleJournalAppend(conn, frame, send) {
     send(JSON.stringify({
       op: 'error',
       code: 'journal_truncated',
-      message: `this incident keeps the newest ${cfg.journalMaxEntries} notes; older ones were dropped`,
+      message: `this incident keeps the newest ${retention.journalMaxEntries} notes; older ones were dropped`,
     }));
   }
 
@@ -1686,7 +1832,8 @@ async function handleAlertMessage(raw) {
   }
 
   if (!parsed.key
-    && !['columns', 'severityColors', 'eventTtl', 'historyRetention', 'ingestSchema', 'stormConfig'].includes(parsed.kind)) return;
+    && !['columns', 'severityColors', 'eventTtl', 'historyRetention', 'historyMaxBytes',
+         'journalConfig', 'ingestSchema', 'stormConfig'].includes(parsed.kind)) return;
 
   // An ack change is broadcast as its own frame, so every pod's clients see the
   // new state without a re-read (docs/acknowledge.md §5).
@@ -1735,6 +1882,10 @@ async function handleAlertMessage(raw) {
 
   if (parsed.kind === 'eventTtl') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
+    if (Number.isSafeInteger(parsed.days) && parsed.days > 0) {
+      retention.alertTtlMs = parsed.days * 86400 * 1000;
+      retention.journalTtlMs = retention.alertTtlMs;
+    }
     const frame = eventTtlFrame(parsed.days);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
@@ -1745,6 +1896,24 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'historyRetention') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = historyRetentionFrame(parsed.days);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (parsed.kind === 'historyMaxBytes') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = historyMaxBytesFrame(parsed.bytes);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (parsed.kind === 'journalConfig') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = journalConfigFrame(parsed.maxEntries);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }
@@ -1955,6 +2124,9 @@ async function main() {
   } catch (err) {
     log.warn('configuration database unavailable; continuing with defaults', { err: String(err) });
   }
+
+  await refreshRetention();
+  setInterval(() => { refreshRetention(); }, 5000).unref();
 
   httpServer.listen(cfg.port, '0.0.0.0', () => {
     log.info('http+ws listening', { port: cfg.port });

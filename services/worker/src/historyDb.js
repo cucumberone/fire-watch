@@ -29,9 +29,13 @@ CREATE TABLE IF NOT EXISTS configuration.retention (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   event_ttl_days integer NOT NULL DEFAULT 7 CHECK (event_ttl_days > 0),
   history_ttl_days integer NOT NULL DEFAULT 365 CHECK (history_ttl_days > 0),
+  history_max_bytes bigint NOT NULL DEFAULT 83886080 CHECK (history_max_bytes > 0),
+  journal_max_entries integer NOT NULL DEFAULT 200 CHECK (journal_max_entries > 0),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO configuration.retention (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE configuration.retention ADD COLUMN IF NOT EXISTS history_max_bytes bigint NOT NULL DEFAULT 83886080;
+ALTER TABLE configuration.retention ADD COLUMN IF NOT EXISTS journal_max_entries integer NOT NULL DEFAULT 200;
 `;
 
 export class HistoryDb {
@@ -148,6 +152,18 @@ export class HistoryDb {
       `SELECT event_ttl_days FROM configuration.retention WHERE id = 1`,
     );
     return Number(res.rows[0]?.event_ttl_days ?? 7);
+  }
+
+  async readHistoryMaxBytes() {
+    await this.ensureSchema();
+    const res = await this.pool.query(
+      `SELECT history_max_bytes FROM configuration.retention WHERE id = 1`,
+    );
+    const bytes = Number(res.rows[0]?.history_max_bytes ?? 80 * 1024 * 1024);
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+      throw new Error(`invalid stored history max bytes: ${res.rows[0]?.history_max_bytes}`);
+    }
+    return bytes;
   }
 
   async close() {

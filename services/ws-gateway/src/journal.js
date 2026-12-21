@@ -27,6 +27,38 @@ export const MAX_JOURNAL_ENTRIES = 200;
 export const DEFAULT_JOURNAL_LIMIT = 50;
 export const ANONYMOUS_BY = 'anonymous';
 
+export const DEFAULT_JOURNAL_MAX_ENTRIES = 200;
+export const JOURNAL_MAX_ENTRIES_LIMITS = { min: 1, max: 5000 };
+
+/** Validate a `{"op":"setJournalConfig","maxEntries":…}` frame. */
+export function validateSetJournalConfig(frame) {
+  if (!frame || frame.op !== 'setJournalConfig') {
+    return { ok: false, code: 'bad_op', message: 'expected {"op":"setJournalConfig"}' };
+  }
+  const maxEntries = frame.maxEntries;
+  if (!Number.isSafeInteger(maxEntries)
+      || maxEntries < JOURNAL_MAX_ENTRIES_LIMITS.min
+      || maxEntries > JOURNAL_MAX_ENTRIES_LIMITS.max) {
+    return {
+      ok: false,
+      code: 'bad_journal_config',
+      message: `maxEntries must be a whole number from ${JOURNAL_MAX_ENTRIES_LIMITS.min} to ${JOURNAL_MAX_ENTRIES_LIMITS.max}`,
+    };
+  }
+  const by = typeof frame.by === 'string' && frame.by.trim() !== ''
+    ? frame.by.replace(/\s+/g, ' ').trim().slice(0, MAX_JOURNAL_BY_LEN)
+    : ANONYMOUS_BY;
+  return { ok: true, maxEntries, by };
+}
+
+/** Frame carrying the shared journal configuration. */
+export function journalConfigFrame(maxEntries) {
+  const n = Number.isSafeInteger(maxEntries) && maxEntries > 0
+    ? maxEntries
+    : DEFAULT_JOURNAL_MAX_ENTRIES;
+  return JSON.stringify({ op: 'journalConfig', maxEntries: n });
+}
+
 /**
  * Strip control characters and cap the length.
  *

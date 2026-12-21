@@ -18,6 +18,8 @@ import {
   validateAlertQuery,
   validateClose,
   validateDelete,
+  deletedFrame,
+  MAX_DELETE_IDS,
   normaliseAck,
   closeFrame,
   ackFrame,
@@ -104,6 +106,24 @@ test('close uses the same key rules as ack', () => {
 test('delete validates the id as a record key', () => {
   assert.equal(validateDelete({ op: 'delete', id: GOOD }).ok, true);
   assert.equal(validateDelete({ op: 'delete', id: 'some-uuid' }).ok, false);
+});
+
+test('delete accepts a batch of ids and deduplicates them', () => {
+  const a = key('a');
+  const b = key('b');
+  const r = validateDelete({ op: 'delete', ids: [a, b, a] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.ids, [a, b]);
+  assert.equal(validateDelete({ op: 'delete', ids: [a, 'bad'] }).ok, false);
+  assert.equal(validateDelete({ op: 'delete', ids: [] }).ok, false);
+  assert.equal(validateDelete({ op: 'delete' }).ok, false);
+  const tooMany = Array.from({ length: MAX_DELETE_IDS + 1 }, (_, i) => i.toString(16).padStart(32, '0'));
+  assert.equal(validateDelete({ op: 'delete', ids: tooMany }).code, 'too_many_ids');
+});
+
+test('deletedFrame carries either a single id or a batch', () => {
+  assert.deepEqual(JSON.parse(deletedFrame(GOOD)), { op: 'deleted', id: GOOD });
+  assert.deepEqual(JSON.parse(deletedFrame([GOOD])), { op: 'deleted', ids: [GOOD] });
 });
 
 test('normaliseAck requires a timestamp, in either spelling', () => {

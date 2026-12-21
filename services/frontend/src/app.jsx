@@ -866,6 +866,43 @@ function useSocket(config) {
     return ts === null ? null : `t:${ts}`;
   };
 
+  // Coalesce `deleted` frames into ONE state update per tick. A bulk delete of N
+  // rows produces N `deleted` frames; applying each one separately re-filtered the
+  // whole list N times and re-rendered the table N times, which is O(n^2) in the
+  // browser. The queue is flushed on a microtask so the operator sees one update.
+  const pendingDeletedRef = useRef(null);
+  const flushDeletedRef = useRef(null);
+  if (!flushDeletedRef.current) {
+    flushDeletedRef.current = () => {
+      const ids = pendingDeletedRef.current;
+      if (!ids || ids.size === 0) return;
+      pendingDeletedRef.current = null;
+      const isTarget = (e) => ids.has(e.key ?? e.id);
+      setEvents((prev) => {
+        const next = prev.filter((e) => !isTarget(e));
+        return next.length === prev.length ? prev : next;
+      });
+      setAllEvents((prev) => {
+        const removed = prev.events.filter(isTarget).length;
+        if (removed === 0) return prev;
+        return {
+          ...prev,
+          events: prev.events.filter((e) => !isTarget(e)),
+          total: prev.total === null ? null : Math.max(0, prev.total - removed),
+          windowAdded: Math.max(0, (prev.windowAdded ?? 0) - removed),
+        };
+      });
+      setAlerts((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const id of ids) {
+          if (next.has(id)) { next.delete(id); changed = true; }
+        }
+        return changed ? next : prev;
+      });
+    };
+  }
+
   const ingest = useCallback(async (frame) => {
     if (frame.op === 'event' && frame.event) {
       const evt = frame.event;
@@ -1311,51 +1348,13 @@ function useSocket(config) {
     }
     if (frame.op === 'deleted') {
       // An event record is gone for good, so every list that was showing it must
-      // stop claiming it exists. This used to touch the live tail only, which made
-      // delete look broken on any other tab: the record was gone from storage while
-      // the All events row sat there.
-      //
-      // The alert ROW stays. `count` is owned by the fold, and decrementing it here
-      // would disagree with the stored state until the next write
-      // (docs/acknowledge.md §10.1). What is dropped is the row's reference to the
-      // dead record, so it stops offering an id that resolves to nothing.
-      // A row is identified by its RECORD KEY here, not by its message id. A live
-      // `op: event` row carries the arrival's id in `id` (so two deliveries to the
-      // same condition are distinguishable in the tail) while `key` holds the record
-      // key — and `op: delete` addresses the RECORD. Filtering on `id` therefore
-      // removed the row only when a query had loaded it (where id === key) and left
-      // it in place when it had arrived live: delete looked like it did nothing.
-      const isTarget = (e) => (e.key ?? e.id) === frame.id;
-      setEvents((prev) => prev.filter((e) => !isTarget(e)));
-      setAllEvents((prev) => (prev.events.some(isTarget)
-        ? {
-          ...prev,
-          events: prev.events.filter((e) => !isTarget(e)),
-          // The window no longer holds it either, so the count must follow or the
-          // badge would outlive the row it was counting.
-          // The window total plus whatever has arrived since, so the badge and the
-          // table cannot drift apart. `windowAdded` counts only rows the list actually
-          // gained — see the ingest handler for why incrementing on every frame was
-          // wrong (measured gap: badge 464 vs 396 rows).
-          total: prev.total === null ? null : Math.max(0, prev.total - 1),
-          // A deleted row was in the window too, so it leaves both numbers together.
-          windowAdded: Math.max(0, (prev.windowAdded ?? 0) - 1),
-        }
-        : prev));
-      setAlerts((prev) => {
-        // The row IS the record now: one hash per condition, and the gateway's
-        // snapshot/reply rows carry the record fields directly, not under `event`.
-        // This still asked for `row.event.id`, which no row has had since the
-        // Valkey migration — so the branch matched nothing, the alert stayed in the
-        // map, and "Open alerts" kept a badge of 1 with `dbsize: 0` behind it. The
-        // row must be REMOVED, not blanked: a condition with no record has nothing
-        // to display, and the old code left a skeleton row behind.
-        const has = prev.has(frame.id);
-        if (!has) return prev;
-        const next = new Map(prev);
-        next.delete(frame.id);
-        return next;
-      });
+      // stop claiming it exists. Frames are COALESCED: a bulk delete arrives as one
+      // frame per batch (and older gateways send one per record), so collecting the
+      // ids and flushing once removes the O(n^2) re-render.
+      const incoming = Array.isArray(frame.ids) ? frame.ids : [frame.id];
+      if (!pendingDeletedRef.current) pendingDeletedRef.current = new Set();
+      for (const id of incoming) if (id) pendingDeletedRef.current.add(id);
+      queueMicrotask(flushDeletedRef.current);
       return;
     }
     if (frame.op === 'error') {      // A gateway older than this bundle does not know `resync`. That is a deploy
@@ -1601,13 +1600,16 @@ function useSocket(config) {
    * Confirmed in the same place as ack and close — the `deleted` broadcast — so a
    * delete made on another pod removes the row here too.
    */
-  const deleteEvent = useCallback((id) => {
+  const deleteEvents = useCallback((ids) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setNotice('not connected — delete not sent');
       return;
     }
-    ws.send(JSON.stringify({ op: 'delete', id }));
+    const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids];
+    if (list.length === 0) return;
+    if (list.length === 1) ws.send(JSON.stringify({ op: 'delete', id: list[0] }));
+    else ws.send(JSON.stringify({ op: 'delete', ids: list }));
   }, []);
 
   /**
@@ -1805,7 +1807,7 @@ function useSocket(config) {
   }, []);
 
   return {
-    status, events, alerts, acks, notice, bulk, deleteEvent,
+    status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
     columns, loadColumns, saveColumns,
@@ -3065,7 +3067,7 @@ function IngestSchemaPanel({ contract, onSave, operatorName }) {
 function App() {
   const { config, error } = useConfig();
   const {
-    status, events, alerts, acks, notice, bulk, deleteEvent,
+    status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
     columns, loadColumns, saveColumns, dbUp,
@@ -4100,7 +4102,7 @@ function App() {
                             title: ids.length > 1
                               ? `Permanently delete these ${ids.length} event records. One per event, because a record IS an event — unlike Close, which acts on the alert.`
                               : `Permanently delete event ${e.id}`,
-                            run: () => { for (const id of ids) deleteEvent(id); },
+                            run: () => deleteEvents(ids),
                             danger: true,
                           },
                         ],

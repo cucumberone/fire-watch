@@ -230,10 +230,18 @@ Acceptance: the row is marked *and still visible*; a reload shows the ack withou
 
 ## 10. Deleting an event — the one deliberate exception
 
-`op: delete` removes a single event record **permanently**. It is the only
+`op: delete` removes one or more event records **permanently**. It is the only
 irreversible action in the system, and it knowingly bends the project's "no data
 loss" rule (`AGENTS.md`). That is stated here rather than buried, because the rule
 is otherwise absolute and a reader needs to know exactly where the exception is.
+
+The frame carries either one record (`{"op":"delete","id":"<32-hex>"}`) or a
+selection (`{"op":"delete","ids":["<32-hex>", …]}`), up to 1000 ids per frame.
+A multi-row selection is ONE frame: the gateway reads the records in one pipeline,
+writes the audit rows in one `MULTI` per 200, and deletes the records in one
+pipeline per 200 — instead of 4N sequential round trips. The reply is
+`{"op":"deleted","ids":[…]}` for a batch (`{"op":"deleted","id":…}` for a single
+delete, kept for older clients).
 
 ### 10.1 What it does, and what it cannot undo
 
@@ -243,6 +251,10 @@ ZADD idx:history <ts> <delete-id>
 DEL  event:<key>                        the record
 ZREM idx:event:all idx:event:open idx:event:closed  its index members
 ```
+
+For a batch, all audit rows are written before any record is deleted. The client
+coalesces the incoming `deleted` frames into one state update so a bulk delete of
+N rows is one React render, not N.
 
 **The audit row comes first, and aborts the delete if it fails.** A delete is the
 one operation that never enters the worker pipeline — the record is destroyed, so no
@@ -341,7 +353,9 @@ kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 --no-auth-warning \
   ZRANGE idx:event:all 0 0
 
 # 2. delete it through the gateway (or right-click → Delete)
-#    expect {"op":"deleted","id":"..."} and every client's tail drops the row
+#    expect {"op":"deleted","id":"..."} and every client's tail drops the row.
+#    For a selection expect {"op":"deleted","ids":[...]}; the broadcast reaches
+#    every pod's clients (not only the requesting socket).
 
 # 3. both keys are gone
 kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 --no-auth-warning \

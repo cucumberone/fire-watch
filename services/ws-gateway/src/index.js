@@ -600,17 +600,17 @@ async function broadcastClose(bareKey) {
 }
 
 /**
- * Permanently delete one event record.
+ * Permanently delete one or more event records.
  *
  * The only DESTRUCTIVE client operation in this service, and the only one that is
  * not recoverable from anything: the AOF replays the DEL, and nothing else keeps a copy.
  * docs/acknowledge.md §8.2 explains why it exists despite the project's "no data
  * loss" rule, and why it is the one place that rule is knowingly bent.
  *
- * The record is read first for two reasons: to answer `missing` honestly instead
- * of reporting a successful delete of something that was never there, and to
- * learn the event's `source`, which names the timeline index that must also be
- * cleaned.
+ * Accepts both the single form `{op:'delete', id}` and the batched form
+ * `{op:'delete', ids:[...]}`. A multi-row selection sends ONE frame; the records are
+ * read, audited and deleted in batches so N selected rows cost a few round trips
+ * instead of 4N.
  */
 async function handleDelete(conn, frame, send) {
   const verdict = validateDelete(frame);
@@ -618,21 +618,23 @@ async function handleDelete(conn, frame, send) {
     send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
     return;
   }
+  const { ids, by } = verdict;
 
-  let evt;
+  let records;
   try {
-    evt = await reader.readEvent(verdict.id);
+    records = await reader.readRecords(ids);
   } catch (err) {
-    log.error('delete: read failed', { id: verdict.id, err: String(err) });
+    log.error('delete: read failed', { ids: ids.length, err: String(err) });
     send(JSON.stringify({
       op: 'error',
       code: 'delete_failed',
-      message: 'could not read the event, retry',
+      message: 'could not read the events, retry',
     }));
     return;
   }
 
-  if (!evt) {
+  if (records.length === 0) {
+    // Same behaviour as a single delete of something already gone.
     send(JSON.stringify({
       op: 'error',
       code: 'no_such_event',
@@ -643,23 +645,27 @@ async function handleDelete(conn, frame, send) {
 
   // ---- audit the deletion FIRST.
   //
-  // Before the record is destroyed, because afterwards there is nothing left to
-  // describe: the summary, the device and the severity all live only in the hash
-  // this call is about to remove. Written before the delete so a crash in between
-  // leaves a row for an event that still exists (wrong, but harmless and visible)
-  // rather than a deletion nobody can prove happened.
+  // Before the records are destroyed, because afterwards there is nothing left to
+  // describe: the summary, the device and the severity all live only in the hashes
+  // about to be removed. Written before the delete so a crash in between leaves a
+  // row for an event that still exists (wrong, but harmless and visible) rather than
+  // a deletion nobody can prove happened.
   //
   // A failure here ABORTS the delete. Losing the audit trail for an irreversible
   // action is worse than the operator retrying, and the row is the only record that
   // the event ever existed.
   const nowMs = Date.now();
-  const deliveryId = `delete-${verdict.id}-${nowMs}`;
-  const deleteRow = operatorDeleteRow({ ...evt, key: verdict.id }, verdict.by, nowMs, deliveryId);
+  const auditEntries = records.map((rec) => {
+    const id = rec.key;
+    const deliveryId = `delete-${id}-${nowMs}`;
+    const row = operatorDeleteRow({ ...rec, key: id }, by, nowMs, deliveryId);
+    return { deliveryId, row, ttlMs: cfg.historyTtlMs };
+  });
   try {
-    await reader.appendHistory(deliveryId, deleteRow, cfg.historyTtlMs);
+    await reader.appendHistories(auditEntries);
   } catch (err) {
-    log.error('delete: could not write the history row, aborting', {
-      id: verdict.id, err: String(err),
+    log.error('delete: could not write the history rows, aborting', {
+      ids: records.length, err: String(err),
     });
     send(JSON.stringify({
       op: 'error',
@@ -669,23 +675,13 @@ async function handleDelete(conn, frame, send) {
     return;
   }
 
+  let res;
   try {
-    // The device is passed so the per-device index member is removed as well. It is
-    // read from the record above, which is why the read happens before the delete:
-    // Valkey refuses a script that touches a key it was not given in KEYS, so the
-    // index name has to be known up front rather than derived inside the script.
-    const res = await reader.deleteEvent(verdict.id, evt?.source || '');
-    if (res.status === 'missing') {
-      // Lost a race with another delete. Report it rather than claiming success.
-      send(JSON.stringify({
-        op: 'error',
-        code: 'no_such_event',
-        message: 'that event no longer exists',
-      }));
-      return;
-    }
+    res = await reader.deleteEvents(
+      records.map((rec) => ({ key: rec.key, source: rec.source || '' })),
+    );
   } catch (err) {
-    log.error('delete write failed', { id: verdict.id, err: String(err) });
+    log.error('delete write failed', { ids: records.length, err: String(err) });
     send(JSON.stringify({
       op: 'error',
       code: 'delete_failed',
@@ -694,21 +690,40 @@ async function handleDelete(conn, frame, send) {
     return;
   }
 
+  const deletedIds = res.deleted;
+  if (deletedIds.length === 0) {
+    send(JSON.stringify({
+      op: 'error',
+      code: 'no_such_event',
+      message: 'that event no longer exists',
+    }));
+    return;
+  }
+
   // Loud on purpose: this is the one irreversible action in the system, so it
   // leaves a trace in the gateway log naming who did it and what was destroyed.
-  log.warn('event deleted', {
-    id: verdict.id, source: evt.source, by: verdict.by, wasSeverity: evt.displaySeverity || evt.severity,
-  });
+  const deletedSet = new Set(deletedIds);
+  for (const rec of records) {
+    if (!deletedSet.has(rec.key)) continue;
+    log.warn('event deleted', {
+      id: rec.key, source: rec.source, by, wasSeverity: rec.displaySeverity || rec.severity,
+    });
+  }
 
-  send(deletedFrame(verdict.id));
+  if (ids.length === 1) {
+    send(deletedFrame(deletedIds[0]));
+  } else {
+    send(deletedFrame(deletedIds));
+  }
 
   try {
     await reader.publish(cfg.channelAlerts, JSON.stringify({
       kind: 'deleted',
-      id: verdict.id,
+      origin: POD_NAME,
+      ...(ids.length === 1 ? { id: deletedIds[0] } : { ids: deletedIds }),
     }));
   } catch (err) {
-    log.error('delete broadcast failed after a durable delete', { id: verdict.id, err: String(err) });
+    log.error('delete broadcast failed after a durable delete', { ids: deletedIds.length, err: String(err) });
   }
 }
 
@@ -1336,7 +1351,21 @@ async function handleAlertMessage(raw) {
   } catch {
     return;
   }
-  if (!parsed || !parsed.key) return;
+  if (!parsed) return;
+
+  // A deleted event fans out by id(s), so every client can drop the same record
+  // regardless of which pod handled the delete. It carries no `key`, so it must be
+  // handled before the `key` guard below.
+  if (parsed.kind === 'deleted') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = deletedFrame(parsed.ids ?? parsed.id);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (!parsed.key) return;
 
   // An ack change is broadcast as its own frame, so every pod's clients see the
   // new state without a re-read (docs/acknowledge.md §5).
@@ -1388,16 +1417,6 @@ async function handleAlertMessage(raw) {
     // fans it out, which is the point of broadcasting.
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = closeFrame(parsed.key);
-    for (const ws of wss.clients) {
-      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
-    }
-    return;
-  }
-
-  // A deleted event fans out by id, so every client can drop the same record
-  // from its live tail regardless of which pod handled the delete.
-  if (parsed.kind === 'deleted') {
-    const frame = deletedFrame(parsed.id);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }

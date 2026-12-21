@@ -21,6 +21,8 @@
 export const KEY_LEN = 32;
 export const MAX_BY_LEN = 128;
 export const MAX_ALERT_QUERY_KEYS = 200;
+/** Largest number of record ids one `op: delete` frame may carry. */
+export const MAX_DELETE_IDS = 1000;
 
 /** Default operator label until SSO is in front of the Route. */
 export const ANONYMOUS = 'anonymous';
@@ -247,19 +249,39 @@ export function closeFrame(key) {
  * sense, not "retire". The key is still the record key, because with one hash per
  * condition a record and a condition are the same object.
  */
-export function validateDelete(frame) {
+export function validateDelete(frame, maxIds = MAX_DELETE_IDS) {
   if (!frame || frame.op !== 'delete') {
     return { ok: false, code: 'bad_op', message: 'expected {"op":"delete"}' };
   }
-  if (!isValidKey(frame.id)) {
-    return {
-      ok: false,
-      code: 'bad_id',
-      message: `id must be a ${KEY_LEN}-character lowercase hex record key`,
-    };
+  // Accept either the single form `{id}` (kept for older clients) or the batched
+  // `{ids:[...]}` form. A selection of N rows is one frame, not N.
+  let raw;
+  if (Array.isArray(frame.ids)) {
+    raw = frame.ids;
+  } else if (frame.id !== undefined) {
+    raw = [frame.id];
+  } else {
+    return { ok: false, code: 'bad_id', message: 'id or ids is required' };
+  }
+  if (raw.length === 0) {
+    return { ok: false, code: 'bad_id', message: 'ids must not be empty' };
+  }
+  if (raw.length > maxIds) {
+    return { ok: false, code: 'too_many_ids', message: `limit is ${maxIds}` };
+  }
+  const ids = [];
+  for (const id of raw) {
+    if (!isValidKey(id)) {
+      return {
+        ok: false,
+        code: 'bad_id',
+        message: `id must be a ${KEY_LEN}-character lowercase hex record key`,
+      };
+    }
+    if (!ids.includes(id)) ids.push(id);
   }
   const by = cleanText(frame.by, MAX_BY_LEN) || ANONYMOUS;
-  return { ok: true, id: frame.id, by };
+  return { ok: true, ids, id: ids[0], by };
 }
 
 /** Kept for older call sites; both id and key are the same string now. */
@@ -330,8 +352,11 @@ export function operatorDeleteRow(record, by, nowMs, deliveryId = `delete-${reco
  * "this condition is retired", a different statement from "this record no longer
  * exists").
  */
-export function deletedFrame(id) {
-  return JSON.stringify({ op: 'deleted', id });
+export function deletedFrame(idOrIds) {
+  if (Array.isArray(idOrIds)) {
+    return JSON.stringify({ op: 'deleted', ids: idOrIds });
+  }
+  return JSON.stringify({ op: 'deleted', id: idOrIds });
 }
 
 /**

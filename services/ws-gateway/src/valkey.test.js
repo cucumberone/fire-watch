@@ -367,6 +367,61 @@ test('delete also removes the per-device index member', async () => {
   assert.match(seen.script, /ZREM', KEYS\[5\]/, 'the script must clean it');
 });
 
+test('deleteEvents deletes a batch and removes index members in one pipeline', async () => {
+  const calls = [];
+  const client = {
+    pipeline() {
+      const pipe = {
+        _q: [],
+        del(...a) { this._q.push(['del', a]); return this; },
+        zrem(...a) { this._q.push(['zrem', a]); return this; },
+        exec() {
+          return this._q.map(([name, [k, member]]) => {
+            if (name === 'del') return [null, calls.del?.[k] ?? 1];
+            return [null, 1];
+          });
+        },
+      };
+      calls.pipeline = pipe;
+      return pipe;
+    },
+  };
+  const r = readerWith(client);
+  const out = await r.deleteEvents([
+    { key: KEY, source: 'core-sw-07' },
+    { key: 'b'.repeat(32), source: 'db' },
+  ]);
+  assert.deepEqual(out.deleted, [KEY, 'b'.repeat(32)]);
+  const ops = calls.pipeline._q;
+  assert.equal(ops.length, 10, '5 ops per item with a source');
+  assert.deepEqual(ops[0], ['del', [`event:${KEY}`]]);
+  assert.deepEqual(ops[4], ['zrem', ['idx:source:core-sw-07', KEY]]);
+});
+
+test('appendHistories writes every row and its index member', async () => {
+  const cmds = [];
+  const client = {
+    multi() {
+      const m = {
+        hset(...a) { cmds.push(['hset', a]); return this; },
+        pexpire(...a) { cmds.push(['pexpire', a]); return this; },
+        zadd(...a) { cmds.push(['zadd', a]); return this; },
+        async exec() { return cmds.map(() => [null, 1]); },
+      };
+      return m;
+    },
+  };
+  const r = readerWith(client);
+  await r.appendHistories([
+    { deliveryId: 'delete-a-1', row: { key: KEY, brokerTs: 1, payload: { msg: 'x' } }, ttlMs: 1000 },
+    { deliveryId: 'delete-b-1', row: { key: 'b'.repeat(32), brokerTs: 2 }, ttlMs: 1000 },
+  ]);
+  assert.equal(cmds.length, 6, '3 commands per row');
+  assert.deepEqual(cmds[0][1].slice(0, 2), ['hist:delete-a-1', 'key']);
+  assert.equal(cmds[1][1][0], 'hist:delete-a-1');
+  assert.deepEqual(cmds[2][1][2], 'delete-a-1');
+});
+
 test('delete without a device still works (older callers, unknown source)', async () => {
   let seen;
   const client = {
@@ -413,7 +468,7 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendJournal', 'closeAlert', 'deleteEvent', 'isSubscribed',
+    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',

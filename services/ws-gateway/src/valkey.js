@@ -679,6 +679,107 @@ export class ValkeyReader {
   }
 
   /**
+   * Write MANY audit rows in as few round trips as possible.
+   *
+   * A bulk delete of N selected rows would otherwise do N `appendHistory` calls;
+   * these are grouped into MULTI transactions (chunked so one transaction is not
+   * unbounded). Every row in a chunk is written atomically with its index member,
+   * preserving the same "audit first" ordering as the single-row path.
+   *
+   * @param {Array<{deliveryId:string,row:object,ttlMs:number}>} entries
+   */
+  async appendHistories(entries) {
+    if (!entries || entries.length === 0) return 0;
+    const CHUNK = 200;
+    let written = 0;
+    for (let i = 0; i < entries.length; i += CHUNK) {
+      const slice = entries.slice(i, i + CHUNK);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const c = await this.connect();
+        try {
+          const multi = c.multi();
+          for (const { deliveryId, row, ttlMs } of slice) {
+            const key = `hist:${deliveryId}`;
+            const fields = [];
+            for (const [name, value] of Object.entries(row)) {
+              if (value === undefined || value === null) continue;
+              fields.push(name, typeof value === 'object' ? JSON.stringify(value) : String(value));
+            }
+            if (fields.length === 0) continue;
+            multi.hset(key, ...fields);
+            multi.pexpire(key, ttlMs);
+            multi.zadd('idx:history', Number(row.brokerTs) || Date.now(), deliveryId);
+          }
+          const res = await multi.exec();
+          for (const [err] of res || []) {
+            if (err) throw err;
+          }
+          written += slice.length;
+          break;
+        } catch (err) {
+          const msg = String(err?.message || err);
+          const retryable = msg.includes('READONLY') || msg.includes('Connection is closed');
+          if (!retryable || attempt === 1) throw err;
+          this.log.warn('history batch hit a demoted node, re-resolving master', { err: msg });
+          await this.reset();
+        }
+      }
+    }
+    return written;
+  }
+
+  /**
+   * Delete many event records in one pipeline.
+   *
+   * The batch equivalent of `deleteEvent`: for each key it DELs the record and
+   * ZREMs its members from the global and per-device indexes. Pipelined in
+   * chunks so N selected rows cost a few round trips instead of 4N.
+   *
+   * @param {Array<{key:string,source?:string}>} items
+   * @returns {Promise<{deleted:string[], missing:string[]}>}
+   */
+  async deleteEvents(items) {
+    const deleted = [];
+    const missing = [];
+    if (!items || items.length === 0) return { deleted, missing };
+    const CHUNK = 200;
+    for (let i = 0; i < items.length; i += CHUNK) {
+      const slice = items.slice(i, i + CHUNK);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const c = await this.connect();
+        try {
+          const pipe = c.pipeline();
+          for (const item of slice) {
+            const bareKey = item.key;
+            pipe.del(`event:${bareKey}`);
+            pipe.zrem('idx:event:all', bareKey);
+            pipe.zrem('idx:event:open', bareKey);
+            pipe.zrem('idx:event:closed', bareKey);
+            if (item.source) pipe.zrem(`idx:source:${item.source}`, bareKey);
+          }
+          const res = await pipe.exec();
+          let idx = 0;
+          for (const item of slice) {
+            const [err, delRes] = res[idx] || [];
+            if (err) throw err;
+            idx += item.source ? 5 : 4;
+            if (Number(delRes) > 0) deleted.push(item.key);
+            else missing.push(item.key);
+          }
+          break;
+        } catch (err) {
+          const msg = String(err?.message || err);
+          const retryable = msg.includes('READONLY') || msg.includes('Connection is closed');
+          if (!retryable || attempt === 1) throw err;
+          this.log.warn('delete batch hit a demoted node, re-resolving master', { err: msg });
+          await this.reset();
+        }
+      }
+    }
+    return { deleted, missing };
+  }
+
+  /**
    * Delete one event record permanently.
    *
    * Removes the hash and its member from EVERY index the record appears in, so no

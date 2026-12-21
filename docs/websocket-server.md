@@ -412,6 +412,11 @@ record to `idx:event:all` in the same step as `idx:source:{device}`. An operator
 close writes its CLEAR there too, and an operator delete removes the member —
 otherwise a deleted event would stay listed and resolve to nothing.
 
+**Delete fan-out.** `{kind:'deleted'}` carries the record id(s) and is handled
+BEFORE the `key` guard in `handleAlertMessage` — the frame has no `key` field, so
+an earlier guard `if (!parsed.key) return` silently dropped the broadcast. The
+publishing pod skips its own echo (`origin`), same as ack/close/journal.
+
 ### 5.7 Database health reporting
 
 The gateway probes Valkey with a `PING` every `FW_DB_PROBE_MS` (10s) and pushes

@@ -2841,9 +2841,12 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
     [serverJson, JSON.stringify(pickColors(draft))],
   );
 
+  // Keep the raw text in the draft so a hex field can be typed character by
+  // character; validation happens when the palette is saved (and the preview
+  // falls back to the last valid colour meanwhile).
   const set = (key, value) => setDraft((prev) => ({
     ...prev,
-    [key]: { color: cleanHexColor(value) || prev[key].color },
+    [key]: { color: String(value) },
   }));
 
   const save = () => onSave(pickColors(draft), operatorName || undefined);
@@ -2885,6 +2888,8 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
           <tbody>
             {SEVERITY_COLOR_DEFAULTS.map((c) => {
               const current = draft[c.key]?.color ?? c.color;
+              const clean = cleanHexColor(current);
+              const preview = clean || c.color;
               return (
                 <tr key={c.key}>
                   <td className="mono">{c.label}</td>
@@ -2892,7 +2897,7 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                       <input
                         type="color"
-                        value={current}
+                        value={preview}
                         onChange={(e) => set(c.key, e.target.value)}
                         aria-label={`Colour for ${c.label}`}
                         style={{ width: 44, height: 30, padding: 0, border: 0,
@@ -2902,15 +2907,15 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
                         value={current}
                         onChange={(e) => set(c.key, e.target.value)}
                         size="small"
-                        inputProps={{ 'aria-label': `Hex colour for ${c.label}`, maxLength: 7 }}
+                        slotProps={{ htmlInput: { 'aria-label': `Hex colour for ${c.label}`, maxLength: 7 } }}
                         sx={{ width: 120 }}
                       />
                     </Stack>
                   </td>
                   <td>
                     <span className={`sev sev-${c.key.toLowerCase()}`}
-                          style={{ background: current,
-                                   color: contrastTextForPreview(current) }}>
+                          style={{ background: preview,
+                                   color: contrastTextForPreview(preview) }}>
                       {c.label.toUpperCase()}
                     </span>
                   </td>
@@ -2924,11 +2929,11 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
   );
 }
 
-/** The payload of the colour form: `{SEVERITY: {color}}` for every row. */
+/** The payload of the colour form: `{SEVERITY: {color}}` for every row, cleaned. */
 function pickColors(map) {
   const out = {};
   for (const c of SEVERITY_COLOR_DEFAULTS) {
-    out[c.key] = { color: map[c.key]?.color ?? c.color };
+    out[c.key] = { color: cleanHexColor(map[c.key]?.color) || c.color };
   }
   return out;
 }

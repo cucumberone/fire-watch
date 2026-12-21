@@ -1921,5 +1921,5 @@ test('the Event Storm tab is a query-backed tab with its own badge', () => {
   assert.match(appSrc, /if \(frame\.op === 'stormEvents'\)/);
   assert.match(appSrc, /loadStormEvents\(\)/);
   assert.match(appSrc, /storm: storm\.events\.length/);
-  assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach'\]/);
+  assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'\]/);
 });

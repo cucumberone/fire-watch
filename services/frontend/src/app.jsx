@@ -137,8 +137,8 @@ const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Key'];
 // The Event Storm tab: one row per breaching (device, event key) pair, newest
 // breach first. Event key and device are separate columns; the configured
 // limit/window recorded at breach time is shown alongside the observed peak.
-const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach'];
-const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190];
+const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'];
+const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190, 110];
 const HISTORY_DEFAULT_W = [96, 172, 380, 240];
 
 /**

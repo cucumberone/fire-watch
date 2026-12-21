@@ -694,7 +694,7 @@ The server side stayed: `idx:event:closed` is still maintained by the fold and
 `op: closed` still answers, because the index is what makes "what is closed" a
 bounded read rather than a SCAN (`docs/websocket-server.md` §3.5).
 
-A **left navigation rail** sits beside all of this, holding **Board** (the tabs
+A **left navigation rail** sits beside all of this, holding **Console** (the tabs
 above) and a **Configuration** submenu with the five configuration pages: **Data to columns**, **Ingest schema**,
 **Severity colours**, **Event retention** and **History retention**. The submenu is collapsed by default; on the expanded rail it drops down inline under its parent, and on a collapsed rail it opens as a fly-out beside the icon. The rail is collapsible and the choice is remembered;
 collapsed it keeps its icons and `aria-label`s so it stays usable rather than

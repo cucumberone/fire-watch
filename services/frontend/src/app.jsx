@@ -2812,7 +2812,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
         <span aria-hidden="true">{open ? '«' : '»'}</span>
       </button>
 
-      {item('board', 'Board', BoardIcon)}
+      {item('board', 'Console', BoardIcon)}
 
       {/* Configuration submenu. Collapsed, the parent is just an icon and the
           children stay reachable: hovering or focusing the parent drops the

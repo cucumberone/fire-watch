@@ -445,7 +445,7 @@ database the gateway cannot reach is never routine; the threshold decides when t
 
 | Limit | Default | Reason |
 |---|---|---|
-| Max frames/sec from a client | `FW_MAX_FRAMES_PER_SEC` = 50 | prevents a chatty client from consuming the pod |
+| Max frames/sec from a client | `FW_MAX_FRAMES_PER_SEC` = 5000 | prevents a chatty client from consuming the pod; high enough not to cap operator bulk actions |
 | Max subscriptions per connection | `FW_MAX_SUBSCRIPTIONS` = 20 | bounds the matcher cost |
 | Max outbound queue per connection | `FW_MAX_OUTBOUND_QUEUE` = 1000 messages | drop with `error: slow_consumer` instead of unbounded growth |
 | Heartbeat | `FW_HEARTBEAT_MS` = 20000 | cadence of the liveness ping |

@@ -88,12 +88,12 @@ const JOURNAL_MAX_CHARS = 1024;
  * How many frames a bulk action may send per second.
  *
  * The gateway rejects a connection sending more than `FW_MAX_FRAMES_PER_SEC`
- * (default 10) inbound frames in a rolling second, and the limiter counts
- * EVERY frame on the socket — including the ack-state refresh and heartbeat.
- * Staying at 8 leaves headroom so a bulk action cannot starve them and trigger
- * `rate_limited: too many frames`.
+ * (now 5000) inbound frames in a rolling second, and the limiter counts EVERY
+ * frame on the socket — including the ack-state refresh and heartbeat. The
+ * budget is high enough that a normal bulk action goes out in one pass; it
+ * still caps a very large selection so it cannot flood the gateway.
  */
-const FRAME_BUDGET_PER_SEC = 8;
+const FRAME_BUDGET_PER_SEC = 1000;
 
 // Column labels, defined once so the header, the colgroup and the resize state
 // cannot drift out of order. Order is documented in docs/frontend.md §4.3.
@@ -1550,21 +1550,16 @@ function useSocket(config) {
   /**
    * Bulk ack/close.
    *
-   * Frames are PACED, not fired in a loop. The gateway rate-limits inbound
-   * frames per connection (`FW_MAX_FRAMES_PER_SEC`, default 10), and one frame
-   * per key in a tight loop blows straight through it: selecting 200 alerts and
-   * closing them emitted 201 frames in a single tick and the client got back
+   * Frames are PACED only for very large selections. The gateway rate-limits
+   * inbound frames per connection (`FW_MAX_FRAMES_PER_SEC`, now 5000), and one
+   * frame per key in a tight loop used to blow through the original limit of 10:
+   * selecting 200 alerts and closing them emitted 201 frames in a single tick
+   * and the client got back
    *
    *   rate_limited: too many frames
    *
-   * Pacing to just under the limit keeps every frame inside the budget. It also
-   * matches how the writes already behave — each one is an independent Lua
-   * script, so there is nothing to gain from queueing 200 of them at once, and
-   * a steady drip lets the confirmations update rows as they land instead of all
-   * at the end.
-   *
-   * `FRAME_BUDGET_PER_SEC` is deliberately below the server's 10: the ack-state
-   * refresh and heartbeat also send frames, and the limiter counts all of them.
+   * The budget is now high enough that an operator-scale bulk action is sent in
+   * one pass; it remains a cap for an extremely large selection.
    */
   const bulk = useCallback((op, keys) => {
     const ws = wsRef.current;

@@ -1229,6 +1229,16 @@ function useSocket(config) {
       }));
       return;
     }
+    if (frame.op === 'stormDismissed') {
+      // A dismissed breach (from this client or another pod's broadcast): drop it
+      // from the list immediately.
+      const hashes = new Set(Array.isArray(frame.hashes) ? frame.hashes : [frame.hash]);
+      setStorm((prev) => {
+        if (!prev.events.some((e) => hashes.has(e.hash))) return prev;
+        return { ...prev, events: prev.events.filter((e) => !hashes.has(e.hash)) };
+      });
+      return;
+    }
     if (frame.op === 'stormEvents') {
       // Breaching (device, event key) pairs recorded by the http-ingress. Replaced
       // wholesale: it is a bounded snapshot of the currently recorded breaches.
@@ -1744,6 +1754,25 @@ function useSocket(config) {
   }, []);
 
   /**
+   * Dismiss one or more Event Storm breach record(s).
+   *
+   * Removes the `storm:rec:*` record (and clears the active window counter) so the
+   * breach leaves the Event Storm tab. Confirmed by the `stormDismissed` frame.
+   */
+  const dismissStormEvents = useCallback((hashes) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — breach not dismissed');
+      return false;
+    }
+    const list = Array.isArray(hashes) ? hashes.filter(Boolean) : [hashes];
+    if (list.length === 0) return false;
+    if (list.length === 1) ws.send(JSON.stringify({ op: 'dismissStorm', hash: list[0] }));
+    else ws.send(JSON.stringify({ op: 'dismissStorm', hashes: list }));
+    return true;
+  }, []);
+
+  /**
    * Ask for every event in a time window.
    *
    * A QUERY, not a stream: the window is bounded, it changes slowly relative to a
@@ -1881,7 +1910,7 @@ function useSocket(config) {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, loadStormEvents,
+    storm, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -3274,7 +3303,7 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
-    storm, loadStormEvents,
+    storm, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     ingestContract, loadIngestSchema, saveIngestSchema,
@@ -4445,14 +4474,41 @@ function App() {
                   </>
                 )}
                 rows={storm.events.map((r) => (
-                  <tr key={r.hash || `${r.device}|${r.eventKey}`} className="row-critical">
+                  <tr
+                    key={r.hash || `${r.device}|${r.eventKey}`}
+                    className="row-critical"
+                    onContextMenu={(ev) => openInspector(
+                      ev,
+                      r,
+                      `${r.device || 'device'} · ${r.eventKey || 'event key'}`,
+                      [
+                        {
+                          label: 'Dismiss breach',
+                          title: 'Remove this breach record from the Event Storm tab and reset its window counter',
+                          run: () => dismissStormEvents(r.hash),
+                          danger: true,
+                        },
+                      ],
+                    )}
+                  >
                     <td className="mono nowrap">{r.device || '—'}</td>
                     <td className="mono nowrap">{r.eventKey || '—'}</td>
                     <td className="mono nowrap">{r.limit} / {r.windowMs} ms</td>
                     <td className="num">{r.peak}</td>
                     <td className="num">{r.shed}</td>
                     <td className="mono nowrap">{formatClock(r.lastBreachAt)}</td>
-                    <td />
+                    <td>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        onClick={() => dismissStormEvents(r.hash)}
+                        aria-label={`Dismiss breach ${r.device} ${r.eventKey}`}
+                        sx={{ whiteSpace: 'nowrap', minWidth: 0, px: 1 }}
+                      >
+                        Dismiss
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               />

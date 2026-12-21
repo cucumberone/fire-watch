@@ -100,7 +100,9 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
 - Each shed also writes/updates `storm:rec:<hash>` (`device`, `eventKey`, `peak`,
   `limit`, `windowMs`, `shed`, `lastBreachAt`) with `FW_STORM_RECORD_TTL_MS` TTL
   (default 1 h). The board's **Event Storm** tab reads those records via the
-  gateway `op: stormEvents`; only breaching pairs ever have a record.
+  gateway `op: stormEvents`; only breaching pairs ever have a record. A breach can
+  be dismissed from the tab (`op: dismissStorm`), which deletes the record and
+  resets its window counter.
 - Disable with `FW_STORM_ENABLED=false`.
 
 ## 6. Finding the master, readiness

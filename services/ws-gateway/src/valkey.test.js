@@ -470,6 +470,16 @@ test('readStormEvents scans storm:rec:* and sorts by last breach', async () => {
   assert.equal(out[1].hash, 'aa');
 });
 
+test('dismissStormEvents deletes the record and the active counter', async () => {
+  const deleted = [];
+  const client = {
+    async del(...keys) { deleted.push(...keys); return keys.filter((k) => k.endsWith('aa')).length; },
+  };
+  const out = await readerWith(client).dismissStormEvents(['aa', 'bb']);
+  assert.deepEqual(out, ['aa']);
+  assert.deepEqual(deleted, ['storm:rec:aa', 'storm:aa', 'storm:rec:bb', 'storm:bb']);
+});
+
 test('reads return [] when no storm records exist', async () => {
   const client = { async scan() { return ['0', []]; } };
   const out = await readerWith(client).readStormEvents();
@@ -522,7 +532,7 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readStormEvents',
+    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readStormEvents', 'dismissStormEvents',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',

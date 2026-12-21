@@ -59,7 +59,7 @@ import {
   validateSetSeverityColors,
   severityColorsFrame,
 } from './severityColors.js';
-import { STORM_DEFAULTS } from './storm.js';
+import { STORM_DEFAULTS, validateStormDismiss, stormDismissedFrame } from './storm.js';
 import {
   validateSetIngestSchema,
   ingestSchemaFrame,
@@ -279,6 +279,11 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'stormEvents') {
       await handleStormEventsQuery(send);
+      return;
+    }
+
+    if (frame.op === 'dismissStorm') {
+      await handleDismissStorm(frame, send);
       return;
     }
 
@@ -985,6 +990,49 @@ async function handleStormEventsQuery(send) {
 }
 
 /**
+ * `{"op":"dismissStorm","hash"|"hashes":[…]}` — remove Event Storm breach
+ * record(s) from the board (and clear their active window counter).
+ */
+async function handleDismissStorm(frame, send) {
+  const verdict = validateStormDismiss(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+  let deleted;
+  try {
+    deleted = await reader.dismissStormEvents(verdict.hashes);
+  } catch (err) {
+    log.error('storm dismiss failed', { hashes: verdict.hashes.length, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'storm_dismiss_failed',
+      message: 'could not dismiss the breach, retry',
+    }));
+    return;
+  }
+  if (deleted.length === 0) {
+    send(JSON.stringify({
+      op: 'error',
+      code: 'no_such_breach',
+      message: 'that breach record no longer exists',
+    }));
+    return;
+  }
+  log.info('storm breach dismissed', { hashes: deleted });
+  send(stormDismissedFrame(deleted));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'stormDismissed',
+      origin: POD_NAME,
+      hashes: deleted,
+    }));
+  } catch (err) {
+    log.error('storm dismiss broadcast failed after a durable delete', { err: String(err) });
+  }
+}
+
+/**
  * `{"op":"severityColors"}` — the global severity palette.
  *
  * Answers with the DEFAULTS MERGED over whatever is stored, so a client never has
@@ -1466,6 +1514,16 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'deleted') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = deletedFrame(parsed.ids ?? parsed.id);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  // A dismissed storm breach carries no `key`, so it is handled before the key guard.
+  if (parsed.kind === 'stormDismissed') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = stormDismissedFrame(parsed.hashes || []);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }

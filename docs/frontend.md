@@ -1166,3 +1166,5 @@ http-ingress storm protection. Columns: **Device**, **Event key**, **Configured*
 Backed by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
 `FW_STORM_RECORD_TTL_MS` TTL). Has its own tab badge (number of breaching pairs)
 and a Refresh button; fetched when the tab is selected and re-fetched on re-click.
+Each row has a **Dismiss** button (also in the right-click menu) sending
+`op: dismissStorm`; a `stormDismissed` broadcast removes it from other open boards.

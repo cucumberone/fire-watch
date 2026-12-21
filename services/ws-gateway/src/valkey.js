@@ -1178,6 +1178,24 @@ export class ValkeyReader {
   }
 
   /**
+   * Dismiss (delete) Event Storm breach record(s).
+   *
+   * The record is written by the http-ingress on a shed; dismissing it from the
+   * board removes the key outright. Also clears the active window counter so a
+   * dismissed culprit starts fresh. Returns the hashes that existed.
+   */
+  async dismissStormEvents(hashes) {
+    const deleted = [];
+    if (!hashes || hashes.length === 0) return deleted;
+    const c = await this.connect();
+    for (const hash of hashes) {
+      const res = await c.del(`storm:rec:${hash}`, `storm:${hash}`);
+      if (Number(res) > 0) deleted.push(hash);
+    }
+    return deleted;
+  }
+
+  /**
    * Read the live ingest contract (`input-schema`).
    *
    * Returns the RAW hash, or null when the key is absent. Absent is a real answer:

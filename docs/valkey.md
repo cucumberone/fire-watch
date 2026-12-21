@@ -85,16 +85,15 @@ like it did after the first apart from those three fields.
 Per-delivery questions are answered by the `hist:` trail, written by the worker
 before the fold ([history.md](history.md)):
 
-| | `hist:` + `idx:history` |
+| | `fw:stream:history` + PostgreSQL `history_events` |
 |---|---|
 | purpose | a read model for the UI: "how many times did this fire, and when" |
-| retention | 3 days (`FW_HISTORY_TTL`) |
+| retention | PostgreSQL `history_settings`, 365 days default |
 | queryable | `op: history`, bounded |
 | on a total PVC loss | gone with the data — there is no copy outside Valkey ([persistence-and-durability.md](persistence-and-durability.md) §4) |
 
 ```text
-hist:<deliveryId>   hash  ONE delivery, immutable, no state
-idx:history         zset  <deliveryId> -> stream entry timestamp (brokerTs)
+fw:stream:history   stream  durable hand-off to PostgreSQL history-writer
 ```
 
 The id is the stream entry id, and the CONDITION key travels inside the hash — so a
@@ -103,8 +102,7 @@ worker redelivery of the same stream entry keeps the same entry id and therefore
 overwrites the same `hist:` row; a producer re-send or nginx re-POST is a new entry
 and a new row.
 
-Both expire on `FW_HISTORY_TTL`, and the index is pruned on that cutoff — not the
-record's — so three days of members cannot outlive the hashes behind them.
+The history-writer drains `fw:stream:history` into PostgreSQL `history_events`; the nightly retention job and the 100 MiB capacity guard trim it.
 
 ### 2.3 Why the key is opaque
 

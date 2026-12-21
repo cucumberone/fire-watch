@@ -162,60 +162,9 @@ test('readClosedAlerts reads the closed index, newest first', async () => {
   assert.equal(rows[0].alertClosedBy, 'alice');
 });
 
-test('readHistory reads idx:history, one row per DELIVERY', async () => {
-  // The difference from readAllEvents is the whole point: this is one member per
-  // DELIVERY, so a condition that fired twice yields two rows. The member is a
-  // delivery id; the CONDITION key and the producer message id live in the hash.
-  const member = 'del-1';
-  const client = {
-    async zrevrangebyscore(key, max, min) {
-      assert.equal(key, 'idx:history');
-      assert.equal(max, '+inf'.replace('+inf', String(max)));
-      assert.ok(min.startsWith('('), 'sinceMs is exclusive');
-      return [member];
-    },
-    async zcount(key) { assert.equal(key, 'idx:history'); return 9; },
-    pipeline() {
-      const q = [];
-      const p = {
-        hmget(k, ...f) { q.push([k, f]); return p; },
-        async exec() {
-          return q.map(([k]) => {
-            assert.equal(k, 'hist:del-1', 'the reader prefixes the member once');
-            return [null, HISTORY_VALUES];
-          });
-        },
-      };
-      return p;
-    },
-  };
-  const { rows, total } = await readerWith(client).readHistory({ sinceMs: 1000, limit: 10 });
-  assert.equal(total, 9, 'the badge is the WINDOW total, not the page size');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].deliveryId, 'del-1', 'the member IS the delivery id');
-  assert.equal(rows[0].key, KEY, 'the condition key comes from the hash');
-  assert.equal(rows[0].id, 'evt-1', 'so does the producer message id');
-  assert.equal(rows[0].summary, 'disk almost full');
-  assert.equal(rows[0].applied, undefined, 'no verdict exists before the fold');
-  assert.equal(rows[0].count, undefined, 'an audit row carries no state');
-  assert.equal(rows[0].alertState, undefined, 'nor a joined alert state');
-});
-
-test('readHistory skips a member whose hash already expired', async () => {
-  const client = {
-    async zrevrangebyscore() { return ['gone']; },
-    async zcount() { return 1; },
-    pipeline() {
-      const p = {
-        hmget() { return p; },
-        async exec() { return [[null, HISTORY_EMPTY]]; },
-      };
-      return p;
-    },
-  };
-  const { rows, total } = await readerWith(client).readHistory({});
-  assert.deepEqual(rows, [], 'an expired hash must not become a blank row');
-  assert.equal(total, 1);
+test('readHistory is no longer a Valkey operation; History moves to PostgreSQL', async () => {
+  const r = readerWith({});
+  assert.equal(typeof r.readHistory, 'undefined');
 });
 
 test('readEvent does not require the record to be open', async () => {
@@ -398,30 +347,6 @@ test('deleteEvents deletes a batch and removes index members in one pipeline', a
   assert.deepEqual(ops[4], ['zrem', ['idx:source:core-sw-07', KEY]]);
 });
 
-test('appendHistories writes every row and its index member', async () => {
-  const cmds = [];
-  const client = {
-    multi() {
-      const m = {
-        hset(...a) { cmds.push(['hset', a]); return this; },
-        pexpire(...a) { cmds.push(['pexpire', a]); return this; },
-        zadd(...a) { cmds.push(['zadd', a]); return this; },
-        async exec() { return cmds.map(() => [null, 1]); },
-      };
-      return m;
-    },
-  };
-  const r = readerWith(client);
-  await r.appendHistories([
-    { deliveryId: 'delete-a-1', row: { key: KEY, brokerTs: 1, payload: { msg: 'x' } }, ttlMs: 1000 },
-    { deliveryId: 'delete-b-1', row: { key: 'b'.repeat(32), brokerTs: 2 }, ttlMs: 1000 },
-  ]);
-  assert.equal(cmds.length, 6, '3 commands per row');
-  assert.deepEqual(cmds[0][1].slice(0, 2), ['hist:delete-a-1', 'key']);
-  assert.equal(cmds[1][1][0], 'hist:delete-a-1');
-  assert.deepEqual(cmds[2][1][2], 'delete-a-1');
-});
-
 test('readSeverityColors/writeSeverityColors round-trip the hash', async () => {
   let stored = {};
   const client = {
@@ -558,9 +483,9 @@ test('every method index.js calls exists on the reader', () => {
   // gateway without adding it here is the review point, and the assertion is
   // against the real prototype.
   const used = [
-    'ackAlert', 'appendHistory', 'appendHistories', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readEventTtlDays', 'writeEventTtlDays', 'readStormEvents', 'dismissStormEvents',
+    'ackAlert', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readEventTtlDays', 'writeEventTtlDays', 'readStormEvents', 'dismissStormEvents',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
-    'readClosedAlerts', 'readEvent', 'readEvents', 'readHistory', 'readIndex',
+    'readClosedAlerts', 'readEvent', 'readEvents', 'readIndex',
     'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',
   ];
   const r = new ValkeyReader(cfg, log);

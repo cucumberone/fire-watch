@@ -32,6 +32,14 @@ export function loadConfig() {
     channelEvents: required('FW_CHANNEL_EVENTS'),
     channelAlerts: required('FW_CHANNEL_ALERTS'),
 
+    // PostgreSQL history database.
+    pgHost: optional('PGHOST', 'history-db'),
+    pgPort: int('PGPORT', 5432),
+    pgDatabase: optional('PGDATABASE', 'firewatch_history'),
+    pgUser: optional('PGUSER', 'firewatch'),
+    pgPassword: optional('PGPASSWORD', optional('VALKEY_PASSWORD', '')),
+    pgPoolMax: int('PG_POOL_MAX', 2),
+
     dedupeLru: int('FW_DEDUPE_LRU', 10000),
     backfillMax: int('FW_BACKFILL_MAX', 2000),
     // Cap on the open-alert snapshot sent on connect. Bounded for the same reason
@@ -101,12 +109,6 @@ export function loadConfig() {
     // Replicas that must acknowledge the XADD (WAIT).
     waitReplicas: int('FW_WAIT_REPLICAS', 1),
 
-    // Retention for the per-delivery audit trail. MUST match the worker's
-    // `FW_HISTORY_TTL`, or the two writers would age out of the same index at
-    // different rates — the gateway's entries would linger after the worker's
-    // hashes were gone, which reads as empty rows.
-    historyTtlMs: int('FW_HISTORY_TTL', 259200) * 1000,
-
     port: int('FW_PORT', 8080),
     logLevel: optional('FW_LOG_LEVEL', 'info'),
   };
@@ -134,12 +136,4 @@ export const keys = {
   event: (bare) => `event:${bare}`,
   /** Operator journal, a LIST per record. Separate from the hash on purpose. */
   journal: (bare) => `journal:${bare}`,
-  /**
-   * One audit row per DELIVERY. Written by the worker for every arrival, and by
-   * the GATEWAY for an operator delete — which destroys the record, so no pipeline
-   * downstream of it can ever see the event.
-   */
-  history: (deliveryId) => `hist:${deliveryId}`,
-  /** History index, scored by broker timestamp. Backs the History tab. */
-  historyIndex: 'idx:history',
 };

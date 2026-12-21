@@ -32,7 +32,7 @@ import { eventKeyFor, bareKeyFor, isValidEventKey, summaryOf, deviceOf } from '.
 function makeValkey() {
   const store = new Map();     // key -> Map(field -> value)
   const calls = {
-    eval: [], zadd: [], zremrangebyscore: [], scan: [], hset: [], pexpire: [],
+    eval: [], zadd: [], zremrangebyscore: [], scan: [], hset: [], pexpire: [], xadd: [],
   };
 
   const hashGet = (key, field) => store.get(key)?.get(field);
@@ -47,6 +47,7 @@ function makeValkey() {
     calls,
     async write(fn) {
       const c = {
+        async xadd(key, id, ...fv) { calls.xadd.push({ key, id, fv }); return '1-0'; },
         async eval(script, numKeys, ...args) {
           calls.eval.push({ numKeys, args });
           const keys = args.slice(0, numKeys);
@@ -174,7 +175,7 @@ function makeValkey() {
 
 const fold = { get: () => '-- fake fold script' };
 const log = { info() {}, warn() {}, debug() {}, error() {} };
-const cfg = { eventTtl: 604800, historyTtl: 259200 };
+const cfg = { eventTtl: 604800 };
 
 const silent = {
   id: 'evt-1',
@@ -280,45 +281,31 @@ test('a repeat of the same condition updates the SAME record and creates no seco
     'the producer message id is kept alongside it, for correlation');
 });
 
-test('recordDelivery forks EVERY delivery, before any dedup', async () => {
-  // The point of the fork: two messages that are IDENTICAL (same id, same content)
-  // still produce two rows, because the trail records what the broker handed us,
-  // not what the fold accepted.
-  //
-  // The id is the STREAM ENTRY ID. Two entries are two ids by construction — the
-  // master assigns `<ms>-<seq>` and never repeats one — which is why nothing needs
-  // to be minted here.
+test('recordDelivery queues every delivery in the history hand-off stream', async () => {
   const valkey = makeValkey();
   const bare = bareKeyFor(silent);
   const a = deliveryIdFor('1000-0');
-  const b = deliveryIdFor('1000-1');
+  const b = deliveryIdFor('2000-0');
+  const hcfg = { ...cfg, historyStreamKey: 'fw:stream:history' };
 
   await recordDelivery({
     valkey, evt: silent, storedPayload: storedPayload(silent),
-    brokerTs: 1000, bareKey: bare, deliveryId: a, cfg, log,
+    brokerTs: 1000, bareKey: bare, deliveryId: a, eventId: 'evt-1', cfg: hcfg, log,
   });
   await recordDelivery({
     valkey, evt: silent, storedPayload: storedPayload(silent),
-    brokerTs: 1000, bareKey: bare, deliveryId: b, cfg, log,
+    brokerTs: 2000, bareKey: bare, deliveryId: b, eventId: 'evt-2', cfg: hcfg, log,
   });
 
-  assert.notEqual(a, b, 'two entries are two deliveries');
-  const rows = [...valkey.store.keys()].filter((k) => k.startsWith('hist:'));
-  assert.equal(rows.length, 2, 'two deliveries of the SAME message are two rows');
-  assert.deepEqual(new Set(rows), new Set([`hist:${a}`, `hist:${b}`]));
-
-  const row = valkey.store.get(`hist:${a}`);
-  assert.equal(row.get('key'), bare, 'the condition key travels in the hash');
-  assert.equal(row.get('id'), 'evt-1', 'and so does the producer message id');
-  assert.equal(row.get('severity'), 'CRITICAL');
-  assert.equal(row.get('msg'), 'disk almost full');
-  assert.equal(row.get('applied'), undefined, 'no verdict exists before the fold');
-  assert.equal(row.get('count'), undefined, 'and no state either');
-
-  // Both index members are the delivery ids, scored by broker timestamp.
-  const indexed = valkey.calls.zadd.filter((z) => z.key === 'idx:history');
-  assert.equal(indexed.length, 2);
-  assert.deepEqual(new Set(indexed.map((z) => z.member)), new Set([a, b]));
+  assert.equal(valkey.calls.xadd.length, 2, 'one XADD per delivery');
+  assert.equal(valkey.calls.xadd[0].key, 'fw:stream:history');
+  const flat = valkey.calls.xadd[0].fv;
+  const fields = Object.fromEntries(Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2], flat[i * 2 + 1]]));
+  assert.equal(fields.deliveryId, a);
+  const row = JSON.parse(fields.row);
+  assert.equal(row.key, bare);
+  assert.equal(row.id, 'evt-1');
+  assert.equal(row.msg, 'disk almost full');
 });
 
 test('the fork runs for a delivery the fold will reject', async () => {

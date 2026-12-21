@@ -425,7 +425,7 @@ export const MAX_ALL_EVENTS_LIMIT = 1000;
 /**
  * Ranges offered by the History tab.
  *
- * Capped at THREE DAYS because that is the audit retention (`FW_HISTORY_TTL`).
+ * Ranges include the one-year default PostgreSQL history retention.
  * Offering `7d` here would be offering a window whose older half cannot exist, and
  * the badge would then report fewer rows than the label promises for a reason the
  * operator cannot see.
@@ -435,7 +435,8 @@ export const HISTORY_RANGES = {
   '1h': 60 * 60 * 1000,
   '6h': 6 * 60 * 60 * 1000,
   '24h': 24 * 60 * 60 * 1000,
-  '3d': 3 * 24 * 60 * 60 * 1000,
+  '30d': 30 * 24 * 60 * 60 * 1000,
+  '365d': 365 * 24 * 60 * 60 * 1000,
 };
 
 /** Default page size for History. A page, not the window — `total` says that. */

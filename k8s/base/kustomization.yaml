@@ -20,6 +20,8 @@ resources:
   - 20-event-fold-config.yaml
   - 22-valkey-services.yaml
   - 23-valkey-statefulset.yaml
+  - 24-history-postgres.yaml
+  - 25-history-retention.yaml
   - 30-sentinel-config.yaml
   - 31-sentinel-statefulset.yaml
   - 32-sentinel-bridge.yaml

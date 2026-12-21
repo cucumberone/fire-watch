@@ -114,7 +114,8 @@ Rules:
 | `idx:event:closed` | sorted set, score = `closedAt` ms | The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two | event retention, via the worker's index prune |
 | `idx:source:{device}` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Per-device timeline for the filtered tail | pruned to the event-retention window |
 | `journal:<32 hex>` | list | Operator notes, append-only | 7d, refreshed on append |
-| `hist:<deliveryId>` + `idx:history` | hash + zset | Per-delivery audit trail | 3d (`FW_HISTORY_TTL`) |
+| `fw:stream:history` | stream | Durable hand-off consumed by `history-writer` into PostgreSQL `history_events` | none; XACK+XDEL after PostgreSQL commit |
+| `history_events` | PostgreSQL table | Per-delivery audit trail; nightly 365-day default retention | `history_settings.retention_days`, 100 MiB capacity guard |
 | `config:columns` | hash | Data-to-columns overrides (labels, asColumn) | none |
 | `input-schema` | hash | Live ingest contract (`schema`, `identifierKeys`) | none |
 | `config:severity-colors` | hash | Severity palette (badge/row colours) | none |

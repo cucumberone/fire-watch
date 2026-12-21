@@ -90,6 +90,14 @@ spec:
             # the gateway is reachable only by the operator, so a bulk action is
             # not capped at operator scale.
             - { name: FW_MAX_FRAMES_PER_SEC, value: "5000" }
+            - { name: PGHOST,        value: history-db }
+            - { name: PGPORT,        value: "5432" }
+            - { name: PGDATABASE,    value: firewatch_history }
+            - { name: PGUSER,        value: firewatch }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: fire-watch-history, key: password }
+            - { name: PG_POOL_MAX,   value: "2" }
           resources:
             requests: { cpu: 200m, memory: 256Mi }
             limits:   { cpu: "1",  memory: 768Mi }

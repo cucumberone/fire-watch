@@ -16,6 +16,7 @@ import { WebSocketServer } from 'ws';
 import { loadConfig } from './config.js';
 import { createLogger } from './log.js';
 import { ValkeyReader } from './valkey.js';
+import { HistoryDb } from './historyDb.js';
 import {
   matchesSubscription,
   matchesAlertSubscription,
@@ -63,6 +64,10 @@ import {
   eventTtlFrame,
   validateSetEventTtl,
 } from './eventTtl.js';
+import {
+  historyRetentionFrame,
+  validateSetHistoryRetention,
+} from './historyRetention.js';
 import { STORM_DEFAULTS, validateStormDismiss, stormDismissedFrame } from './storm.js';
 import {
   validateSetIngestSchema,
@@ -86,6 +91,7 @@ const log = createLogger(cfg.logLevel);
 const POD_NAME = process.env.POD_NAME || 'local';
 
 const reader = new ValkeyReader(cfg, log);
+const historyDb = new HistoryDb(cfg, log);
 const recent = new RecentIds(cfg.dedupeLru);
 
 let ready = false;
@@ -308,6 +314,16 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'setEventTtl') {
       await handleSetEventTtl(frame, send);
+      return;
+    }
+
+    if (frame.op === 'historyRetention') {
+      await handleHistoryRetentionRead(send);
+      return;
+    }
+
+    if (frame.op === 'setHistoryRetention') {
+      await handleSetHistoryRetention(frame, send);
       return;
     }
 
@@ -701,10 +717,10 @@ async function handleDelete(conn, frame, send) {
     const id = rec.key;
     const deliveryId = `delete-${id}-${nowMs}`;
     const row = operatorDeleteRow({ ...rec, key: id }, by, nowMs, deliveryId);
-    return { deliveryId, row, ttlMs: cfg.historyTtlMs };
+    return { deliveryId, row };
   });
   try {
-    await reader.appendHistories(auditEntries);
+    await historyDb.insertRows(auditEntries.map(({ deliveryId, row }) => ({ ...row, deliveryId })));
   } catch (err) {
     log.error('delete: could not write the history rows, aborting', {
       ids: records.length, err: String(err),
@@ -1153,6 +1169,49 @@ async function handleSetEventTtl(frame, send) {
   }
 }
 
+async function handleHistoryRetentionRead(send) {
+  try {
+    send(historyRetentionFrame(await historyDb.readRetentionDays()));
+  } catch (err) {
+    log.warn('history retention read failed', { err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'history_retention_read_failed',
+      message: 'could not read the history retention setting',
+    }));
+  }
+}
+
+async function handleSetHistoryRetention(frame, send) {
+  const verdict = validateSetHistoryRetention(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+  try {
+    await historyDb.writeRetentionDays(verdict.days);
+  } catch (err) {
+    log.error('history retention write failed', { by: verdict.by, err: String(err) });
+    send(JSON.stringify({
+      op: 'error',
+      code: 'history_retention_failed',
+      message: 'could not save the history retention setting, retry',
+    }));
+    return;
+  }
+  log.info('history retention updated', { by: verdict.by, days: verdict.days });
+  send(historyRetentionFrame(verdict.days));
+  try {
+    await reader.publish(cfg.channelAlerts, JSON.stringify({
+      kind: 'historyRetention',
+      origin: POD_NAME,
+      days: verdict.days,
+    }));
+  } catch (err) {
+    log.error('history retention broadcast failed after a durable write', { err: String(err) });
+  }
+}
+
 /**
  * `{"op":"ingestSchema"}` — the live ingest contract and the identifier selection.
  *
@@ -1278,10 +1337,11 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
   let rows;
   let total;
   try {
-    const res = await reader.readHistory({
+    const res = await historyDb.readHistory({
       sinceMs: verdict.sinceMs,
       untilMs: verdict.untilMs,
       limit: verdict.limit,
+      key: verdict.key,
     });
     rows = res.rows;
     total = res.total;
@@ -1291,15 +1351,6 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
     return;
   }
 
-  // `key` narrows the result AFTER the read, and is applied here rather than pushed
-  // into it because the index is scored by arrival time and the condition key is a
-  // FIELD, not part of the member — a server-side filter would have to walk the
-  // range and read hashes. The page is bounded (default 50, max 1000), so filtering
-  // it here is cheap and keeps the read a plain ZREVRANGEBYSCORE.
-  if (verdict.key) {
-    rows = rows.filter((r) => r.key === verdict.key);
-  }
-
   send(JSON.stringify({
     op: 'history',
     events: rows,
@@ -1307,7 +1358,7 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
     // How many arrivals the WINDOW holds, which is not how many this reply
     // carries. The badge needs the former, or it reports "rows I happened to
     // fetch" — 0 before the tab is opened.
-    total: verdict.key ? rows.length : total,
+    total,
     key: verdict.key,
     truncated: rows.length >= verdict.limit,
     sinceMs: verdict.sinceMs,
@@ -1592,7 +1643,7 @@ async function handleAlertMessage(raw) {
   }
 
   if (!parsed.key
-    && !['columns', 'severityColors', 'eventTtl', 'ingestSchema'].includes(parsed.kind)) return;
+    && !['columns', 'severityColors', 'eventTtl', 'historyRetention', 'ingestSchema'].includes(parsed.kind)) return;
 
   // An ack change is broadcast as its own frame, so every pod's clients see the
   // new state without a re-read (docs/acknowledge.md §5).
@@ -1633,6 +1684,15 @@ async function handleAlertMessage(raw) {
   if (parsed.kind === 'eventTtl') {
     if (!shouldFanOut(parsed, POD_NAME)) return;
     const frame = eventTtlFrame(parsed.days);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
+    }
+    return;
+  }
+
+  if (parsed.kind === 'historyRetention') {
+    if (!shouldFanOut(parsed, POD_NAME)) return;
+    const frame = historyRetentionFrame(parsed.days);
     for (const ws of wss.clients) {
       if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
     }
@@ -1893,6 +1953,7 @@ async function shutdown(signal) {
     } catch { /* ignore */ }
   }
   await reader.quit();
+  await historyDb.close();
   httpServer.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();
 }

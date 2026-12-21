@@ -34,6 +34,7 @@ set +a
 : "${NAMESPACE:?NAMESPACE missing from .env}"
 : "${VALKEY_PASSWORD:?VALKEY_PASSWORD missing from .env}"
 : "${FW_INGEST_TOKEN:?FW_INGEST_TOKEN missing from .env}"
+: "${HISTORY_PASSWORD:?HISTORY_PASSWORD missing from .env}"
 
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -64,6 +65,9 @@ apply_secret fire-watch-valkey \
 
 apply_secret fire-watch-ingress \
   --from-literal=token="$FW_INGEST_TOKEN"
+
+apply_secret fire-watch-history \
+  --from-literal=password="$HISTORY_PASSWORD"
 
 
 echo

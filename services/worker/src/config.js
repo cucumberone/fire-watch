@@ -29,6 +29,28 @@ export function loadConfig() {
     // Entries per XREADGROUP; they are processed concurrently.
     streamBatch: int('FW_STREAM_BATCH', 32),
     streamBlockMs: int('FW_STREAM_BLOCK_MS', 5000),
+    // Replicas that must acknowledge the history hand-off XADD. 0 in a
+    // single-pod test cluster; 1 in production.
+    waitReplicas: int('FW_WAIT_REPLICAS', 1),
+    // Durable hand-off for history rows. The worker XADDs every delivery here
+    // (cheap, replicated Valkey) before the fold; a sidecar drains it into PG.
+    historyStreamKey: optional('FW_HISTORY_STREAM_KEY', 'fw:stream:history'),
+    historyStreamGroup: optional('FW_HISTORY_STREAM_GROUP', 'history-writers'),
+    historyStreamDlqKey: optional('FW_HISTORY_STREAM_DLQ_KEY', 'fw:stream:history:dlq'),
+    historyWriterBatch: int('FW_HISTORY_WRITER_BATCH', 200),
+    historyWriterBlockMs: int('FW_HISTORY_WRITER_BLOCK_MS', 5000),
+    historyWriterRetryMs: int('FW_HISTORY_WRITER_RETRY_MS', 5000),
+    historyWriterClaimIdleMs: int('FW_HISTORY_WRITER_CLAIM_IDLE_MS', 60000),
+    historyWriterClaimIntervalMs: int('FW_HISTORY_WRITER_CLAIM_INTERVAL_MS', 30000),
+    historyCapacityCheckMs: int('FW_HISTORY_CAPACITY_CHECK_MS', 60000),
+    historyMaxBytes: int('FW_HISTORY_MAX_BYTES', 80 * 1024 * 1024),
+    historyHealthPort: int('FW_HISTORY_HEALTH_PORT', 8081),
+    pgHost: optional('PGHOST', 'history-db'),
+    pgPort: int('PGPORT', 5432),
+    pgDatabase: optional('PGDATABASE', 'firewatch_history'),
+    pgUser: optional('PGUSER', 'firewatch'),
+    pgPassword: optional('PGPASSWORD', optional('VALKEY_PASSWORD', '')),
+    pgPoolMax: int('PG_POOL_MAX', 2),
     // How soon a failed entry is retried from this consumer's pending list.
     retryMs: int('FW_RETRY_MS', 5000),
     // An entry pending this long belongs to a dead (or wedged) consumer and is
@@ -55,14 +77,6 @@ export function loadConfig() {
     // ---- behaviour
     eventTtl: int('FW_EVENT_TTL', 604800),
     indexPruneEvery: int('FW_INDEX_PRUNE_EVERY', 1000),
-    // Retention for the per-ARRIVAL audit trail (docs/history.md).
-    //
-    // Deliberately much shorter than the 7-day record TTL. The record is one hash
-    // per CONDITION and is the thing operators work from; history is one hash per
-    // DELIVERY and exists to answer "what did we actually receive, and when". A
-    // storm at 500/s would make three days of it larger than a week of records, so
-    // it gets its own, shorter window.
-    historyTtl: int('FW_HISTORY_TTL', 259200),
     // Reconcile idx:event:all against the per-source indexes at startup.
     //
     // Exists because events written before the global index existed were stored but
@@ -87,6 +101,20 @@ export function loadConfig() {
     // How long to wait before re-reading the fold script. The ConfigMap can be
     // updated without restarting the pod, so the worker re-checks periodically.
     foldReloadMs: int('FW_FOLD_RELOAD_MS', 60000),
+  };
+}
+
+
+export function loadPgConfig() {
+  const env = process.env;
+  const optional = (name, fallback) => (env[name] && env[name].trim() !== '' ? env[name] : fallback);
+  return {
+    pgHost: optional('PGHOST', 'history-db'),
+    pgPort: Number(optional('PGPORT', '5432')),
+    pgDatabase: optional('PGDATABASE', 'firewatch_history'),
+    pgUser: optional('PGUSER', 'firewatch'),
+    pgPassword: optional('PGPASSWORD', optional('VALKEY_PASSWORD', '')),
+    pgPoolMax: Number(optional('PG_POOL_MAX', '2')),
   };
 }
 
@@ -147,28 +175,6 @@ export const keys = {
 
   /** Per-device timeline: bare key -> last broker timestamp. */
   sourceIndex: (source) => `idx:source:${source}`,
-
-  /**
-   * One record per DELIVERY, written BEFORE the fold — the raw audit log.
-   *
-   * The id is UNIQUE PER DELIVERY, not derived from the message id. Two reasons:
-   *
-   *   1. Every delivery gets a row. The write happens before the fold, so it cannot
-   *      depend on a verdict the fold has not produced yet; nothing downstream may
-   *      collapse or overwrite it.
-   *   2. A redelivery (the same message arriving twice) is two rows. That is the
-   *      point of a pre-dedup fork: the trail records what the broker actually
-   *      handed us, so "did this arrive twice" is answerable.
-   *
-   * The CONDITION key travels inside the hash as a `key` field, not in the key
-   * name. Putting it in the name would mean two conditions could collide on one
-   * audit hash whenever their delivery ids coincided, and a condition that fires
-   * 400 times would overwrite itself down to a single row.
-   */
-  history: (deliveryId) => `hist:${deliveryId}`,
-
-  /** History index: delivery id -> broker timestamp. Backs the History tab. */
-  historyIndex: 'idx:history',
 
   channelEvents: 'fw:ch:events',
   channelAlerts: 'fw:ch:alerts',

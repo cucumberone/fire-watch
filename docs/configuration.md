@@ -8,6 +8,8 @@ The four configuration pages, reached from the left navigation rail:
    record identity.
 3. **Severity colours** — the shared badge/row palette.
 4. **Event retention** — the shared TTL for event-record keys, entered in days.
+5. **History retention** — PostgreSQL delivery-history retention, entered in days
+   (default 365). The nightly retention job deletes older history rows.
 
 **Visibility is NOT here.** Which columns an operator sees is a per-browser setting,
 chosen from the **column picker** in the header (§10.1) and stored in
@@ -391,9 +393,9 @@ badge, row tint and the coloured left bar cannot disagree.
 
 ## 12. Event retention
 
-The fourth Configuration page sets how many days event hashes are retained. The
-default is **7 days**, matching the baseline capacity model in [sizing.md](sizing.md).
-The setting is global and persisted in Valkey:
+The fourth Configuration page sets how many days event hashes are retained in
+Valkey. The default is **7 days**, matching the baseline capacity model in
+[sizing.md](sizing.md). The setting is global and persisted in Valkey:
 
 | | |
 |---|---|
@@ -406,26 +408,39 @@ The setting is global and persisted in Valkey:
 Workers use the stored value for the event hash `PEXPIRE` and for pruning the
 timeline indexes. Existing event keys keep the expiry they already have until the
 key receives its next event write; saving a new value does not scan or immediately
-expire/extend existing keys. The new index-pruning cutoff takes effect as workers
-observe the setting.
-
-The field accepts a positive whole number of days. The form keeps edits local until
-**Save for everyone**. A successful save is broadcast on `fw:ch:alerts`, while workers
-pick it up on their next poll without a rollout.
+expire/extend existing keys.
 
 ```json
 {"op":"eventTtl"}
-{"op":"eventTtl","days":7}
-
 {"op":"setEventTtl","days":14,"by":"gunnar"}
-{"op":"eventTtl","days":14}
 ```
 
 If a worker cannot read the setting, it keeps its current value and retries. When
 there is no stored value, it uses `FW_EVENT_TTL` (604800 seconds by default).
-Increasing retention increases the required Valkey working set approximately in
-proportion to the retention window; the manifests are sized for the 7-day baseline.
 
-If the gateway cannot read the setting, it returns `event_ttl_read_failed` rather
-than presenting a default as if it were the stored value. A failed save returns
-`event_ttl_failed`; the form keeps its draft for retry.
+## 13. History retention
+
+The fifth Configuration page sets how many days delivery history is retained in the
+PostgreSQL `history_events` table. The default is **365 days**.
+
+| | |
+|---|---|
+| Key | PostgreSQL `history_settings` row `id=1`, column `retention_days` |
+| Who writes | the gateway (`op: setHistoryRetention`) |
+| Who reads | gateway and frontend; the nightly `history-retention` CronJob |
+| Default | 365 days |
+
+The nightly CronJob deletes rows whose `broker_ts` is older than the configured
+window. The 100 MiB history database also enforces a capacity guard in the
+`history-writer` sidecar, evicting the oldest rows when the database approaches
+80 MiB so a busy day cannot fill the volume and break writes.
+
+```json
+{"op":"historyRetention"}
+{"op":"setHistoryRetention","days":365,"by":"gunnar"}
+{"op":"historyRetention","days":365}
+```
+
+The setting is broadcast on `fw:ch:alerts` after a durable write. If the gateway
+cannot read or write it, the history retention request returns an error; the form
+keeps its draft for retry.

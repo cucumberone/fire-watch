@@ -159,6 +159,7 @@ export const SEVERITY_COLOR_DEFAULTS = [
 export const SEVERITY_COLOR_KEYS = SEVERITY_COLOR_DEFAULTS.map((c) => c.key);
 
 export const DEFAULT_EVENT_TTL_DAYS = 7;
+export const DEFAULT_HISTORY_RETENTION_DAYS = 365;
 
 export function isValidEventTtlDays(days) {
   return Number.isSafeInteger(days)

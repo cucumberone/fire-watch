@@ -86,7 +86,7 @@ a liveness answer, not a request.
 | `alerts` | `{"op":"alerts","keys":[…≤200]}` | ack state for those keys; replies `op: alerts` with only the acked ones |
 | `resync` | `{"op":"resync"}` | re-send the open-alert snapshot on the existing subscription (§3.3) |
 | `closed` | `{"op":"closed","limit":500,"sinceMs":…}` | retired records, 7-day default window, newest closure first (§3.5) — no longer used by the UI |
-| `history` | `{"op":"history","range":"24h","limit":50,"key":"<32-hex>"}` | per-delivery audit rows from `idx:history` (§3.6) |
+| `history` | `{"op":"history","range":"24h","limit":50,"key":"<32-hex>"}` | per-delivery audit rows from PostgreSQL `history_events` (§3.6) |
 | `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
 | `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`config:columns`), broadcast on write ([configuration.md](configuration.md) §8) |
 | `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`config:severity-colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
@@ -366,7 +366,7 @@ stay, because `idx:event:closed` is the only bounded way to enumerate retirement
 
 ### 3.6 `op: history` — the per-delivery audit trail
 
-One row per stream ENTRY (a delivery), read from `idx:history`. It answers what no
+One row per stream ENTRY (a delivery), read from PostgreSQL `history_events` through the gateway. It answers what no
 other op can, because `idx:event:all` holds one member per condition and the record
 is updated in place: how many times something fired, and exactly what the source
 sent at a specific moment. (A transport redelivery of the same stream entry rewrites
@@ -379,7 +379,7 @@ row.)
 {"op":"history","events":[ … ],"total":128,"range":"24h","truncated":false,"sinceMs":…}
 ```
 
-Ranges stop at `3d` because that is the audit retention. `key` narrows to one
+Ranges include `365d` for the one-year default history retention. `key` narrows to one
 condition and is REJECTED when malformed rather than ignored — silently returning
 the whole window would show rows that do not belong to the incident asked about.
 Without `key`, `total` is a `ZCOUNT` over the whole window; with `key` set, the
@@ -530,11 +530,12 @@ commands and its own validator; no op lets a client send arbitrary Valkey comman
 |---|---|---|
 | Ack | `ackAlert` | `ackedBy`/`ackedAt` on `event:<key>` |
 | Close | `enqueueEvent` (`XADD fw:stream:ingest … src operator` + `WAIT`), fallback `closeAlert` | stream entry, or `event:<key>` state fields |
-| Delete | `appendHistories` then `deleteEvents` | `hist:*` + `idx:history`, then `event:<key>` + its index members |
+| Delete | PostgreSQL history insert, then `deleteEvents` | `history_events`, then `event:<key>` + its index members |
 | Journal | `appendJournal` | `journal:<key>` (append + `LTRIM` + `PEXPIRE`) |
 | Data to columns | `writeColumns` | `config:columns` |
 | Severity colours | `writeSeverityColors` | `config:severity-colors` |
 | Event retention | `writeEventTtlDays` | `config:event-ttl` |
+| History retention | `writeRetentionDays` | PostgreSQL `history_settings` |
 | Ingest schema | `writeIngestSchema` | `input-schema` |
 | Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |
 

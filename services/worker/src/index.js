@@ -159,7 +159,7 @@ async function handleEntry(entry) {
       valkey, evt, storedPayload, brokerTs, cfg, fold, log,
       // The arrival identity for this delivery: the stream entry id. Unique per
       // entry, ordered within a millisecond, and the same value the audit row is
-      // keyed by — so a record's `lastId` points at an addressable `hist:` row.
+      // keyed by — so a record's `lastId` points back to its history row in PostgreSQL.
       entryId: entry.id,
     });
     lastWriteOk = true;

@@ -156,11 +156,8 @@ test('history defaults to 24h and the max page', () => {
   assert.equal(v.key, null);
 });
 
-test('history offers no range beyond the audit retention', () => {
-  // Offering `7d` would promise rows that cannot exist: the audit hashes and their
-  // index members expire at three days. Longest preset must be that.
-  const longest = Math.max(...Object.values(HISTORY_RANGES));
-  assert.equal(longest, 3 * 24 * 60 * 60 * 1000);
+test('history supports the one-year default retention window', () => {
+  assert.equal(HISTORY_RANGES['365d'], 365 * 24 * 60 * 60 * 1000);
 });
 
 test('history falls back to 24h for an unknown range rather than erroring', () => {

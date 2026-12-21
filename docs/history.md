@@ -27,8 +27,8 @@ it is bounded by a shorter retention (§4).
 ## 2. Shape
 
 ```text
-hist:<deliveryId>   hash  ONE delivery. Immutable, no state.
-idx:history         zset  <deliveryId> -> arrival timestamp (brokerTs)
+fw:stream:history   stream  durable hand-off to the PostgreSQL history-writer
+history_events      table   one row per delivery, retained 365 days by default
 ```
 
 `<deliveryId>` is the **stream entry id** — `<ms>-<seq>`, assigned by the master at
@@ -156,24 +156,20 @@ The colour and the label are wired through `colourSeverity` and the `.sev-delete
 class, so a deleted row is visually distinct from every condition severity without
 inventing a sixth level of urgency.
 
-## 4. Retention — 3 days, on its own clock
+## 4. Retention — 365 days by default, in PostgreSQL
 
-`FW_HISTORY_TTL`, default `259200` (3 days), against the record's 7.
-
-History is one hash per **delivery**, so at the documented 500/s storm peak three
-days of it outweighs a week of records. A shorter window keeps the size predictable
-while still covering "what happened during the incident this morning".
+History rows are stored in the small PostgreSQL `history_events` table (100 MiB PVC,
+100 MiB memory limit, default 365-day retention, configurable in Configuration → History retention). The worker only appends a durable
+XADD to `fw:stream:history`; the `history-writer` sidecar batches rows into PostgreSQL
+so a slow history database never stalls ingestion. The History tab reads PostgreSQL
+through the gateway.
 
 Two mechanisms, both needed:
 
-- `PEXPIRE` on each `hist:` hash, in the same `MULTI` as the write
-- `ZREM rangebyscore idx:history` in `maybePruneIndex`, on the **history** cutoff
-  rather than the record's — pruning it with the record cutoff would keep three
-  days of members alive for seven, a zset of a million members with no hashes
-  behind them
+- nightly CronJob `history-retention` deletes rows older than the configurable `history_settings.retention_days` (365 days by default)
+- the `history-writer` sidecar evicts the oldest rows if the 100 MiB database approaches capacity
 
-The gateway's ranges stop at `3d` for the same reason: offering a longer window
-would promise rows that cannot exist.
+The gateway's ranges include `365d`; the retention setting controls how far back rows can exist.
 
 ## 5. The tab
 
@@ -266,7 +262,7 @@ window. In that mode `total` describes the returned page, not the whole window.
 
 ## 6. What it does NOT do
 
-- **no replay** — History is a read model with 3-day retention, not a backup. Nothing
+- **no replay** — History is a read model with 365-day default retention, not a backup. Nothing
   is rebuilt from it; there is no copy of the data outside Valkey
   ([persistence-and-durability.md](persistence-and-durability.md) §3.1).
 - **no ordering guarantee beyond the timestamp** — `brokerTs` comes from the

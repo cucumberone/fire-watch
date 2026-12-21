@@ -1,0 +1,57 @@
+# Nightly retention job for the PostgreSQL history database.
+# It reads history_settings.retention_days (default 365) and deletes rows older
+# than that window. The history-writer sidecar enforces the 100 MiB capacity cap.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: history-retention
+  labels:
+    app.kubernetes.io/name: history-retention
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: history-retention
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: retention
+              image: image-registry.openshift-image-registry.svc:5000/fire-watch/worker:latest
+              imagePullPolicy: Always
+              command: ["node", "src/retentionJob.js"]
+              env:
+                - { name: PGHOST, value: history-db }
+                - { name: PGPORT, value: "5432" }
+                - { name: PGDATABASE, value: firewatch_history }
+                - { name: PGUSER, value: firewatch }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: fire-watch-history, key: password }
+                - { name: FW_LOG_LEVEL, value: info }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits:   { cpu: 100m, memory: 96Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tmp
+              emptyDir: {}

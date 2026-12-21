@@ -32,6 +32,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { isGzip } from './event.js';
 import { bareKeyFor, summaryOf } from './keygen.js';
 import { keys } from './config.js';
+import { enqueueHistory } from './history.js';
 
 /** Read the fold script. Reloaded periodically so a ConfigMap edit lands. */
 export class FoldScript {
@@ -134,42 +135,14 @@ function recordFields({ evt, storedPayload, brokerTs, eventId }) {
  *
  * @param {string} deliveryId  UNIQUE per delivery. The stream entry id, which the
  *   master assigned at XADD — so it needs no minting here and cannot repeat for two
- *   different entries. Becomes the `hist:` key and the index member.
+ *   different entries. Becomes the `delivery_id` in PostgreSQL history.
  */
 export async function recordDelivery({
   valkey, evt, storedPayload, brokerTs, bareKey, deliveryId, eventId, cfg, log,
 }) {
-  const key = keys.history(deliveryId);
-  const ttlMs = cfg.historyTtl * 1000;
-  const fields = [
-    'key', bareKey,
-    'id', String(eventId ?? evt.id ?? ''),
-    'source', String(evt.source ?? ''),
-    'type', String(evt.type ?? ''),
-    'severity', String(evt.severity ?? ''),
-    'displaySeverity', String(evt.payload?.EVT_Severity ?? evt.severity ?? ''),
-    'msg', summaryOf(evt),
-    'brokerTs', String(brokerTs),
-    'ts', String(evt.ts ?? ''),
-    'payload', JSON.stringify(storedPayload ?? {}),
-  ];
-
-  const wrote = await valkey.write((c) => c
-    .multi()
-    .hset(key, ...fields)
-    .pexpire(key, ttlMs)
-    .zadd(keys.historyIndex, brokerTs, deliveryId)
-    .exec());
-
-  // A per-command error inside a MULTI is reported in the result tuples and does
-  // NOT throw. Swallowing it would leave an index member with no hash behind it,
-  // which reads as an empty row — so it is raised here, where the caller requeues.
-  for (const [err] of wrote || []) {
-    if (err) throw err;
-  }
-
-  if (log) log.debug('delivery recorded', { deliveryId, key: bareKey });
-  return deliveryId;
+  return enqueueHistory({
+    valkey, evt, storedPayload, brokerTs, bareKey, deliveryId, eventId, cfg, log,
+  });
 }
 
 /**
@@ -291,15 +264,6 @@ export async function maybePruneIndex(valkey, source, cfg, log, force = false) {
     );
     if (removedAll > 0) log.debug('pruned global event index', { removed: removedAll });
 
-    // The history index runs on its OWN, shorter window. Pruning it with the
-    // record cutoff would keep three days of audit members alive for seven, which
-    // is a million-member zset with no hashes behind it — every read would pay for
-    // members that resolve to nothing.
-    const histCutoff = Date.now() - cfg.historyTtl * 1000;
-    const removedHistory = await valkey.write((c) =>
-      c.zremrangebyscore(keys.historyIndex, '-inf', `(${histCutoff}`),
-    );
-    if (removedHistory > 0) log.debug('pruned history index', { removed: removedHistory });
     return true;
   } catch (err) {
     log.warn('index prune failed', { source, err: String(err) });

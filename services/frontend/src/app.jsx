@@ -69,6 +69,7 @@ import {
   cleanHexColor,
   severityPaletteVars,
   DEFAULT_EVENT_TTL_DAYS,
+  DEFAULT_HISTORY_RETENTION_DAYS,
   isValidEventTtlDays,
 } from './lib.js';
 
@@ -242,17 +243,15 @@ const ALL_RANGES = [
 /**
  * Time ranges offered by History.
  *
- * Mirrors `HISTORY_RANGES` in the gateway and STOPS AT THREE DAYS, which is the
- * audit retention (`FW_HISTORY_TTL`). Offering a longer window would promise rows
- * that cannot exist, and the badge would then report fewer than the label says for
- * a reason the operator cannot see.
+ * Mirrors `HISTORY_RANGES` in the gateway. History is retained in PostgreSQL for
+ * 365 days by default (configurable under Configuration → History retention).
  */
 const HISTORY_RANGES = [
   { id: '15m', label: 'last 15 minutes' },
   { id: '1h', label: 'last hour' },
-  { id: '6h', label: 'last 6 hours' },
   { id: '24h', label: 'last 24 hours' },
-  { id: '3d', label: 'last 3 days' },
+  { id: '30d', label: 'last 30 days' },
+  { id: '365d', label: 'last 365 days' },
 ];
 
 /**
@@ -794,6 +793,7 @@ function useSocket(config) {
   // Global severity palette (config:severity-colors), merged over the defaults.
   const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
   const [eventTtlDays, setEventTtlDays] = useState(DEFAULT_EVENT_TTL_DAYS);
+  const [historyRetentionDays, setHistoryRetentionDays] = useState(DEFAULT_HISTORY_RETENTION_DAYS);
   // The GLOBAL ingest contract: which `EVT_*` keys the ingress accepts, and which
   // of them mint an identity when `EVT_Identifier` is blank.
   //
@@ -1210,7 +1210,7 @@ function useSocket(config) {
       // Replaced wholesale, not merged: it is a windowed query, so a row it omits
       // is outside the window rather than missing from this reply.
       //
-      // Decode before mapping, like every other read path: `hist:` rows carry the
+      // Decode before mapping, like every other read path: history rows carry the
       // same (possibly gzipped) payload, so skipping this leaves Summary blank and
       // the inspector showing `{__gz:…}`.
       const rows = Array.isArray(frame.events) ? frame.events : [];
@@ -1284,6 +1284,10 @@ function useSocket(config) {
     }
     if (frame.op === 'eventTtl') {
       if (isValidEventTtlDays(frame.days)) setEventTtlDays(frame.days);
+      return;
+    }
+    if (frame.op === 'historyRetention') {
+      if (isValidEventTtlDays(frame.days)) setHistoryRetentionDays(frame.days);
       return;
     }
     if (frame.op === 'ingestSchema') {
@@ -1507,6 +1511,7 @@ function useSocket(config) {
       ws.send(JSON.stringify({ op: 'columns' }));
       ws.send(JSON.stringify({ op: 'severityColors' }));
       ws.send(JSON.stringify({ op: 'eventTtl' }));
+      ws.send(JSON.stringify({ op: 'historyRetention' }));
 
       // Same for the ingest contract: an operator may have added a key, and a
       // disconnected tab would otherwise keep showing the old one.
@@ -1877,6 +1882,16 @@ function useSocket(config) {
     return true;
   }, []);
 
+  const saveHistoryRetention = useCallback((days, by) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — history retention not saved');
+      return false;
+    }
+    ws.send(JSON.stringify({ op: 'setHistoryRetention', days, by }));
+    return true;
+  }, []);
+
   /**
    * Read the live ingest contract.
    *
@@ -1950,6 +1965,7 @@ function useSocket(config) {
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
+    historyRetentionDays, saveHistoryRetention,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -2777,6 +2793,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
       {item('schema', 'Ingest schema', SchemaIcon)}
       {item('colors', 'Severity colours', PaletteIcon)}
       {item('retention', 'Event retention', TimerIcon)}
+      {item('history-retention', 'History retention', TimerIcon)}
     </nav>
   );
 }
@@ -3044,7 +3061,7 @@ function SeverityColorsPanel({ colors, onSave, operatorName }) {
   );
 }
 
-function EventTtlPanel({ days, onSave, operatorName }) {
+function EventTtlPanel({ days, onSave, operatorName, title = 'Event retention', label = 'Event key TTL (days)', description = '', notice = '' }) {
   const [draft, setDraft] = useState(String(days));
   useEffect(() => { setDraft(String(days)); }, [days]);
 
@@ -3058,7 +3075,7 @@ function EventTtlPanel({ days, onSave, operatorName }) {
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
-        <Typography variant="h2">Event retention</Typography>
+        <Typography variant="h2">{title}</Typography>
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" size="small" disabled={!dirty}
                 onClick={() => setDraft(String(days))}>
@@ -3070,13 +3087,10 @@ function EventTtlPanel({ days, onSave, operatorName }) {
       </Stack>
 
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: 760 }}>
-        Set how long event records are retained after their most recent event. The
-        setting is shared by all workers and users; the default is 7 days.
+        {description}
       </Typography>
       <MuiAlert severity="info" sx={{ mb: 1.5, maxWidth: 760 }}>
-        Existing keys keep their current expiry until their next event write. This
-        change does not sweep or immediately expire existing keys. Longer retention
-        increases Valkey storage requirements; review Sizing before increasing it.
+        {notice}
       </MuiAlert>
       {dirty && !valid ? (
         <MuiAlert severity="error" sx={{ mb: 1.5, maxWidth: 760 }}>
@@ -3091,11 +3105,11 @@ function EventTtlPanel({ days, onSave, operatorName }) {
 
       <TextField
         type="number"
-        label="Event key TTL (days)"
+        label={label}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         size="small"
-        slotProps={{ htmlInput: { min: 1, step: 1, 'aria-label': 'Event key TTL in days' } }}
+        slotProps={{ htmlInput: { min: 1, step: 1, 'aria-label': label } }}
         sx={{ width: 220 }}
       />
     </Box>
@@ -3403,6 +3417,7 @@ function App() {
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
     eventTtlDays, saveEventTtl,
+    historyRetentionDays, saveHistoryRetention,
     ingestContract, loadIngestSchema, saveIngestSchema,
     journals, loadJournal, addJournalEntry,
     dbUp,
@@ -3966,8 +3981,27 @@ function App() {
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
                    p: 2, pt: 1.5 }}>
           <EventTtlPanel
+            title="Event retention"
+            label="Event key TTL (days)"
+            description="Set how long event records are retained after their most recent event. The setting is shared by all workers and users; the default is 7 days."
+            notice="Existing keys keep their current expiry until their next event write. This change does not sweep or immediately expire existing keys. Longer retention increases Valkey storage requirements; review Sizing before increasing it."
             days={eventTtlDays}
             onSave={saveEventTtl}
+            operatorName={operatorName}
+          />
+        </Box>
+      ) : null}
+
+      {area === 'history-retention' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <EventTtlPanel
+            title="History retention"
+            label="History retention (days)"
+            description="Set how many days of delivery history are retained in PostgreSQL. The setting is shared by all workers and users; the default is 365 days."
+            notice="The nightly retention job removes rows older than this value. The 100 MB history database evicts its oldest rows if it reaches capacity before retention expires."
+            days={historyRetentionDays}
+            onSave={saveHistoryRetention}
             operatorName={operatorName}
           />
         </Box>

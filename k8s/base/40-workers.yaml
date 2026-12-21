@@ -81,6 +81,7 @@ spec:
             # Entries per XREADGROUP, processed concurrently.
             - { name: FW_STREAM_BATCH,      value: "32" }
             - { name: FW_STREAM_BLOCK_MS,   value: "5000" }
+            - { name: FW_WAIT_REPLICAS,     value: "1" }
             # Failed entries stay pending and are retried after this.
             - { name: FW_RETRY_MS,          value: "5000" }
             # Entries pending longer than this belong to a dead worker and are
@@ -113,6 +114,16 @@ spec:
             - { name: FW_COMPRESS_MIN,         value: "1024" }
             - { name: FW_COMPRESS_LEVEL,       value: "6" }
             - { name: FW_FOLD_SCRIPT,          value: /opt/fold/event-fold.lua }
+            - { name: FW_HISTORY_STREAM_KEY,   value: "fw:stream:history" }
+            - { name: FW_HISTORY_STREAM_GROUP, value: history-writers }
+            - { name: FW_HISTORY_WRITER_BATCH, value: "200" }
+            - { name: PGHOST,                  value: history-db }
+            - { name: PGPORT,                  value: "5432" }
+            - { name: PGDATABASE,              value: firewatch_history }
+            - { name: PGUSER,                  value: firewatch }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: fire-watch-history, key: password }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: 500m, memory: 512Mi }
@@ -144,6 +155,55 @@ spec:
             periodSeconds: 30
             failureThreshold: 6
             timeoutSeconds: 10
+        - name: history-writer
+          image: image-registry.openshift-image-registry.svc:5000/fire-watch/worker:latest
+          imagePullPolicy: Always
+          command: ["node", "src/historyWriter.js"]
+          ports:
+            - { name: history-http, containerPort: 8081 }
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: SENTINELS, value: "sentinel-0.sentinel-headless:26379,sentinel-1.sentinel-headless:26379,sentinel-2.sentinel-headless:26379" }
+            - { name: VALKEY_MASTER_NAME, value: fire-watch-valkey }
+            - { name: VALKEY_PASSWORD, valueFrom: { secretKeyRef: { name: fire-watch-valkey, key: password } } }
+            - { name: FW_HISTORY_STREAM_KEY, value: "fw:stream:history" }
+            - { name: FW_HISTORY_STREAM_GROUP, value: history-writers }
+            - { name: FW_HISTORY_STREAM_DLQ_KEY, value: "fw:stream:history:dlq" }
+            - { name: FW_HISTORY_WRITER_BATCH, value: "200" }
+            - { name: FW_HISTORY_WRITER_BLOCK_MS, value: "5000" }
+            - { name: FW_HISTORY_WRITER_RETRY_MS, value: "5000" }
+            - { name: FW_HISTORY_WRITER_CLAIM_IDLE_MS, value: "60000" }
+            - { name: FW_HISTORY_WRITER_CLAIM_INTERVAL_MS, value: "30000" }
+            - { name: FW_HISTORY_CAPACITY_CHECK_MS, value: "60000" }
+            - { name: FW_HISTORY_MAX_BYTES, value: "83886080" }
+            - { name: FW_HISTORY_HEALTH_PORT, value: "8081" }
+            - { name: PGHOST, value: history-db }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: firewatch_history }
+            - { name: PGUSER, value: firewatch }
+            - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: fire-watch-history, key: password } } }
+            - { name: PG_POOL_MAX, value: "2" }
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /healthz, port: history-http }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: history-http }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 6
+            timeoutSeconds: 5
       volumes:
         - name: fold
           configMap:

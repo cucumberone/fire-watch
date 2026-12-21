@@ -167,6 +167,17 @@ export class ValkeyClient {
     return this.write((c) => c.publish(channel, payload));
   }
 
+  async enqueueHistory(streamKey, fields, waitReplicas = 1) {
+    return this.write(async (c) => {
+      const id = await c.xadd(streamKey, '*', ...fields);
+      if (waitReplicas > 0 && typeof c.wait === 'function') {
+        const acked = Number(await c.wait(waitReplicas, 5000));
+        if (acked < waitReplicas) throw new Error('history hand-off was not replicated');
+      }
+      return id;
+    });
+  }
+
   async readEventTtlDays() {
     return this.write((c) => c.hget(EVENT_TTL_CONFIG_KEY, 'days'));
   }

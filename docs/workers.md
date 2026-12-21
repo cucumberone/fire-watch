@@ -26,7 +26,7 @@ Implemented in [services/worker](../services/worker/); the stream handling is [`
 4. Parse the `evt` field and validate the envelope, including `severity`.
 5. Compute `brokerTs` = the ms part of the entry ID (`<ms>-<seq>`, assigned by the master at `XADD`) — `entryTsMs()` in [`event.js`](../services/worker/src/event.js) ([event-lifecycle.md](event-lifecycle.md) §2).
 6. **Compress** `payload.msgc` (and any payload field ≥ `FW_COMPRESS_MIN`) with gzip, leaving `msg` and the envelope plain ([payload-and-compression.md](payload-and-compression.md) §3).
-7. Fork the delivery into the per-arrival trail (`hist:<deliveryId>` + `idx:history`, [history.md](history.md)).
+7. Append the delivery to the durable history hand-off stream (`fw:stream:history`); the `history-writer` sidecar batches it into PostgreSQL ([history.md](history.md)).
 8. Write the record, its indexes and the alert-state fold via the atomic Lua script ([event-lifecycle.md](event-lifecycle.md) §5.2) — this is the step that is watermark-guarded.
 9. Publish to `fw:ch:events` (and `fw:ch:alerts` on a state change), including the fold's `applied` flag, with the same compressed payload that went to Valkey. Best effort.
 10. `XACK` + `XDEL` in **one `MULTI`** — only now.
@@ -128,7 +128,7 @@ reconcile. What the fold does with the arrival is:
 `fw:evt:<id>` key per delivery (the old model, now gone), and that was reversed once to fix the All events tab.
 The content key makes the reversal unnecessary: All events lists CONDITIONS, which is
 what a row on the board is. The per-delivery log is the `hist:` trail
-([history.md](history.md), 3-day retention) — that is where a dedup investigation
+([history.md](history.md), PostgreSQL history, 365-day default retention) — that is where a dedup investigation
 reads individual arrivals.
 
 Cost, stated because it is real: the working set now scales with **conditions**, not
@@ -357,7 +357,8 @@ master resolving correctly throughout.
 | `FW_CONSUMER_GC_IDLE_MS` | Deployment env | `3600000` |
 | `config:event-ttl` | Configuration page | `7` days by default; workers poll every 5 seconds and apply it to subsequent event writes |
 | `FW_EVENT_TTL` | Deployment env fallback | `604800` seconds, used only until a stored event-retention setting is available |
-| `FW_HISTORY_TTL` | Deployment env | `259200` (3 days, [history.md](history.md)) |
+| `FW_HISTORY_STREAM_KEY` | Deployment env | `fw:stream:history` — durable hand-off to the Postgres history writer |
+| `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` | Deployment env | `history-db` / `firewatch_history` / `firewatch` / Secret `fire-watch-history` |
 | `FW_INDEX_PRUNE_EVERY` | Deployment env | `1000` — writes per source between `ZREMRANGEBYSCORE` prunes ([architecture.md](architecture.md) §6.2) |
 | `FW_COMPRESS_MIN` | Deployment env | `1024` — gzip a payload field only if its UTF-8 length ≥ this ([payload-and-compression.md](payload-and-compression.md) §7) |
 | `FW_COMPRESS_LEVEL` | Deployment env | `6` — gzip level |

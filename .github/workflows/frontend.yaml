@@ -111,7 +111,9 @@ jobs:
         run: |
           npm run build
           test -f dist/index.html || { echo "dist/index.html missing"; exit 1; }
-          test -f dist/app.css     || { echo "dist/app.css missing"; exit 1; }
+          # The stylesheet is fingerprinted (app.<hash>.css) so it can be cached
+          # immutably; require at least one built CSS file.
+          ls dist/app.*.css >/dev/null 2>&1 || { echo "dist/app.<hash>.css missing"; exit 1; }
 
       - uses: docker/setup-buildx-action@v3
 

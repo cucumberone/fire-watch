@@ -17,6 +17,7 @@ import { loadConfig } from './config.js';
 import { createLogger } from './log.js';
 import { ValkeyReader } from './valkey.js';
 import { HistoryDb } from './historyDb.js';
+import { ConfigDb } from './configDb.js';
 import {
   matchesSubscription,
   matchesAlertSubscription,
@@ -72,8 +73,6 @@ import { STORM_DEFAULTS, validateStormDismiss, stormDismissedFrame } from './sto
 import {
   validateSetIngestSchema,
   ingestSchemaFrame,
-  SCHEMA_FIELD,
-  IDENTIFIER_KEYS_FIELD,
   CORE_KEYS,
 } from './ingestSchema.js';
 
@@ -92,6 +91,7 @@ const POD_NAME = process.env.POD_NAME || 'local';
 
 const reader = new ValkeyReader(cfg, log);
 const historyDb = new HistoryDb(cfg, log);
+const configDb = new ConfigDb(cfg, log, historyDb.pool);
 const recent = new RecentIds(cfg.dedupeLru);
 
 let ready = false;
@@ -927,7 +927,7 @@ async function handleClosedQuery(conn, frame, send) {
 async function handleColumnsRead(send) {
   let stored;
   try {
-    stored = await reader.readColumns();
+    stored = await configDb.readColumns();
   } catch (err) {
     log.warn('columns read failed', { err: String(err) });
     // The defaults are a complete, correct answer — a board rendered with the
@@ -962,9 +962,9 @@ async function handleSetColumns(frame, send) {
   // but a hand-written frame (or an older client) must not wipe the rest.
   let next;
   try {
-    const stored = await reader.readColumns();
+    const stored = await configDb.readColumns();
     next = mergeColumns({ ...stored, ...verdict.columns });
-    await reader.writeColumns(next);
+    await configDb.writeColumns(next);
   } catch (err) {
     log.error('columns write failed', { by: verdict.by, err: String(err) });
     send(JSON.stringify({
@@ -1073,7 +1073,7 @@ async function handleDismissStorm(frame, send) {
 async function handleSeverityColorsRead(send) {
   let stored;
   try {
-    stored = await reader.readSeverityColors();
+    stored = await configDb.readSeverityColors();
   } catch (err) {
     log.warn('severity-colors read failed', { err: String(err) });
     send(severityColorsFrame(mergeSeverityColors({})));
@@ -1095,9 +1095,9 @@ async function handleSetSeverityColors(frame, send) {
 
   let next;
   try {
-    const stored = await reader.readSeverityColors();
+    const stored = await configDb.readSeverityColors();
     next = mergeSeverityColors({ ...stored, ...verdict.colors });
-    await reader.writeSeverityColors(next);
+    await configDb.writeSeverityColors(next);
   } catch (err) {
     log.error('severity-colors write failed', { by: verdict.by, err: String(err) });
     send(JSON.stringify({
@@ -1126,7 +1126,7 @@ async function handleSetSeverityColors(frame, send) {
 
 async function handleEventTtlRead(send) {
   try {
-    send(eventTtlFrame(await reader.readEventTtlDays()));
+    send(eventTtlFrame(await configDb.readEventTtlDays()));
   } catch (err) {
     log.warn('event TTL read failed', { err: String(err) });
     send(JSON.stringify({
@@ -1145,7 +1145,7 @@ async function handleSetEventTtl(frame, send) {
   }
 
   try {
-    await reader.writeEventTtlDays(verdict.days);
+    await configDb.writeEventTtlDays(verdict.days);
   } catch (err) {
     log.error('event TTL write failed', { by: verdict.by, err: String(err) });
     send(JSON.stringify({
@@ -1171,7 +1171,7 @@ async function handleSetEventTtl(frame, send) {
 
 async function handleHistoryRetentionRead(send) {
   try {
-    send(historyRetentionFrame(await historyDb.readRetentionDays()));
+    send(historyRetentionFrame(await configDb.readHistoryRetentionDays()));
   } catch (err) {
     log.warn('history retention read failed', { err: String(err) });
     send(JSON.stringify({
@@ -1189,7 +1189,7 @@ async function handleSetHistoryRetention(frame, send) {
     return;
   }
   try {
-    await historyDb.writeRetentionDays(verdict.days);
+    await configDb.writeHistoryRetentionDays(verdict.days);
   } catch (err) {
     log.error('history retention write failed', { by: verdict.by, err: String(err) });
     send(JSON.stringify({
@@ -1222,46 +1222,24 @@ async function handleSetHistoryRetention(frame, send) {
  * does not ship `schemas/`, so it cannot invent the default here.
  */
 async function handleIngestSchemaRead(send) {
-  let raw;
+  let stored;
   try {
-    raw = await reader.readIngestSchema();
+    stored = await configDb.readIngestSchema();
   } catch (err) {
     log.warn('ingest-schema read failed', { err: String(err) });
-    // Degrade the way the column read does: the defaults are a correct, complete
-    // answer, so an operator mid-incident gets a form they can read rather than an
-    // error. `stored: false` tells the client the answer is the fallback.
     send(ingestSchemaFrame({ schema: null, identifierKeys: [], source: 'file', version: 'file' }));
     return;
   }
-
-  if (!raw || !raw[SCHEMA_FIELD]) {
+  if (!stored || !stored.schema) {
     send(ingestSchemaFrame({ schema: null, identifierKeys: [], source: 'file', version: 'file' }));
     return;
   }
-
-  let schema;
-  try {
-    schema = JSON.parse(raw[SCHEMA_FIELD]);
-  } catch {
-    // A corrupt document is reported as "not configured", which is exactly what the
-    // ingress is doing with it (it kept the file contract). Reporting an error
-    // instead would suggest ingestion is broken, and it is not.
-    log.error('stored input-schema is not valid JSON; answering with the file default');
-    send(ingestSchemaFrame({ schema: null, identifierKeys: [], source: 'file', version: 'file' }));
-    return;
-  }
-
-  let identifierKeys = [];
-  if (raw[IDENTIFIER_KEYS_FIELD]) {
-    try {
-      const parsed = JSON.parse(raw[IDENTIFIER_KEYS_FIELD]);
-      if (Array.isArray(parsed)) identifierKeys = parsed;
-    } catch {
-      log.error('stored identifierKeys is not valid JSON; answering with no selection');
-    }
-  }
-
-  send(ingestSchemaFrame({ schema, identifierKeys, source: 'valkey', version: 'stored' }));
+  send(ingestSchemaFrame({
+    schema: stored.schema,
+    identifierKeys: stored.identifierKeys,
+    source: 'postgres',
+    version: 'stored',
+  }));
 }
 
 /**
@@ -1282,7 +1260,7 @@ async function handleSetIngestSchema(frame, send) {
   }
 
   try {
-    await reader.writeIngestSchema({
+    await configDb.writeIngestSchema({
       schema: verdict.schema,
       identifierKeys: verdict.identifierKeys,
     });
@@ -1308,7 +1286,7 @@ async function handleSetIngestSchema(frame, send) {
   send(ingestSchemaFrame({
     schema: verdict.schema,
     identifierKeys: verdict.identifierKeys,
-    source: 'valkey',
+    source: 'postgres',
     version: 'stored',
   }));
 
@@ -1706,7 +1684,7 @@ async function handleAlertMessage(raw) {
     const frame = ingestSchemaFrame({
       schema: parsed.schema ?? null,
       identifierKeys: parsed.identifierKeys || [],
-      source: 'valkey',
+      source: 'postgres',
       version: 'stored',
     });
     for (const ws of wss.clients) {
@@ -1897,6 +1875,13 @@ async function main() {
     maxConns: cfg.maxConns,
   });
 
+  try {
+    await configDb.ensureSchema();
+    await configDb.migrateLegacy(reader);
+  } catch (err) {
+    log.warn('configuration database unavailable; continuing with defaults', { err: String(err) });
+  }
+
   httpServer.listen(cfg.port, '0.0.0.0', () => {
     log.info('http+ws listening', { port: cfg.port });
   });
@@ -1954,6 +1939,7 @@ async function shutdown(signal) {
   }
   await reader.quit();
   await historyDb.close();
+  await configDb.close();
   httpServer.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();
 }

@@ -7,8 +7,8 @@ sees `EVT_*` names.
 
 > **The contract is also editable at runtime.** The file below is the DEFAULT and
 > the fallback. An operator can add keys to it from Configuration → Ingest schema,
-> which stores the result in Valkey at `input-schema`; the ingress re-reads it on a
-> 5 s poll, so a new key needs no redeploy. The six required keys cannot be removed
+> which stores the result in PostgreSQL at `configuration.ingest_schema`; the ingress
+> re-reads it on a 5 s poll, so a new key needs no redeploy. The six required keys cannot be removed
 > from that page — the pipeline is built on them. See
 > [configuration.md](configuration.md) §10.
 

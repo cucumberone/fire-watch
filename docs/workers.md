@@ -355,7 +355,7 @@ master resolving correctly throughout.
 | `FW_CLAIM_IDLE_MS` | Deployment env | `60000` — pending this long → claimable |
 | `FW_CLAIM_INTERVAL_MS` | Deployment env | `30000` |
 | `FW_CONSUMER_GC_IDLE_MS` | Deployment env | `3600000` |
-| `config:event-ttl` | Configuration page | `7` days by default; workers poll every 5 seconds and apply it to subsequent event writes |
+| `configuration.retention.event_ttl_days` | Configuration page (PostgreSQL) | `7` days by default; workers poll every 5 seconds and apply it to subsequent event writes |
 | `FW_EVENT_TTL` | Deployment env fallback | `604800` seconds, used only until a stored event-retention setting is available |
 | `FW_HISTORY_STREAM_KEY` | Deployment env | `fw:stream:history` — durable hand-off to the Postgres history writer |
 | `PGHOST` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` | Deployment env | `history-db` / `firewatch_history` / `firewatch` / Secret `fire-watch-history` |

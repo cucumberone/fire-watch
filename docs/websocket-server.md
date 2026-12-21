@@ -88,10 +88,10 @@ a liveness answer, not a request.
 | `closed` | `{"op":"closed","limit":500,"sinceMs":…}` | retired records, 7-day default window, newest closure first (§3.5) — no longer used by the UI |
 | `history` | `{"op":"history","range":"24h","limit":50,"key":"<32-hex>"}` | per-delivery audit rows from PostgreSQL `history_events` (§3.6) |
 | `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
-| `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`config:columns`), broadcast on write ([configuration.md](configuration.md) §8) |
-| `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`config:severity-colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
-| `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`config:event-ttl`), broadcast on write ([configuration.md](configuration.md) §12) |
-| `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`input-schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
+| `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`configuration.columns`), broadcast on write ([configuration.md](configuration.md) §8) |
+| `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`configuration.severity_colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
+| `eventTtl` / `setEventTtl` | `{"op":"eventTtl"}` / `{"op":"setEventTtl","days":14,"by":…}` | read / replace the global event-key TTL in days (`configuration.retention.event_ttl_days`), broadcast on write ([configuration.md](configuration.md) §12) |
+| `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`configuration.ingest_schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
 | `journal` | `{"op":"journal","key":"<32-hex>","text":"…","by":"name"}` | append one signed note to `journal:<key>`; replies with the entry and fans out ([journal.md](journal.md) §4) |
 | `journals` | `{"op":"journals","keys":[…≤200],"limit":50}` | newest-first notes for those keys |
 | `stormEvents` | `{"op":"stormEvents"}` | Event Storm breach rows from `storm:rec:*`, plus `defaults` |
@@ -525,6 +525,8 @@ Two lessons are encoded as tests in `subscription.test.js`:
 
 There is no general write surface. Every mutation is a named method with fixed
 commands and its own validator; no op lets a client send arbitrary Valkey commands.
+The configuration pages write PostgreSQL `configuration.*` through `ConfigDb`; the
+gateway's Valkey surface still owns only the event/ack/close/journal/storm writes.
 
 | Write | Method | Key(s) |
 |---|---|---|
@@ -532,12 +534,15 @@ commands and its own validator; no op lets a client send arbitrary Valkey comman
 | Close | `enqueueEvent` (`XADD fw:stream:ingest … src operator` + `WAIT`), fallback `closeAlert` | stream entry, or `event:<key>` state fields |
 | Delete | PostgreSQL history insert, then `deleteEvents` | `history_events`, then `event:<key>` + its index members |
 | Journal | `appendJournal` | `journal:<key>` (append + `LTRIM` + `PEXPIRE`) |
-| Data to columns | `writeColumns` | `config:columns` |
-| Severity colours | `writeSeverityColors` | `config:severity-colors` |
-| Event retention | `writeEventTtlDays` | `config:event-ttl` |
-| History retention | `writeRetentionDays` | PostgreSQL `history_settings` |
-| Ingest schema | `writeIngestSchema` | `input-schema` |
+| Data to columns | `writeColumns` (`ConfigDb`) | PostgreSQL `configuration.columns` |
+| Severity colours | `writeSeverityColors` (`ConfigDb`) | PostgreSQL `configuration.severity_colors` |
+| Event retention | `writeEventTtlDays` (`ConfigDb`) | PostgreSQL `configuration.retention.event_ttl_days` |
+| History retention | `writeHistoryRetentionDays` (`ConfigDb`) | PostgreSQL `configuration.retention.history_ttl_days` |
+| Ingest schema | `writeIngestSchema` (`ConfigDb`) | PostgreSQL `configuration.ingest_schema` |
 | Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |
+
+The gateway needs `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/`PGPASSWORD`
+(`Secret/fire-watch-history`) and `PG_POOL_MAX` for `ConfigDb` and `HistoryDb`.
 
 Env for the stream writes: `FW_STREAM_KEY` (`fw:stream:ingest`), `FW_WAIT_REPLICAS`
 (1). The close rationale is in [event-lifecycle.md](event-lifecycle.md) §8.2.

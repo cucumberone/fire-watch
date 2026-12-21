@@ -118,8 +118,6 @@ export function loadPgConfig() {
   };
 }
 
-export const EVENT_TTL_CONFIG_KEY = 'config:event-ttl';
-
 export function eventTtlSecondsFromDays(rawDays) {
   const days = Number(rawDays);
   const seconds = days * 86400;

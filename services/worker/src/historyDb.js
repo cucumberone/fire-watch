@@ -24,13 +24,14 @@ CREATE INDEX IF NOT EXISTS history_events_broker_ts_idx
   ON history_events (broker_ts DESC, delivery_id DESC);
 CREATE INDEX IF NOT EXISTS history_events_key_idx
   ON history_events (key, broker_ts DESC);
-CREATE TABLE IF NOT EXISTS history_settings (
+CREATE SCHEMA IF NOT EXISTS configuration;
+CREATE TABLE IF NOT EXISTS configuration.retention (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  retention_days integer NOT NULL DEFAULT 365 CHECK (retention_days > 0),
+  event_ttl_days integer NOT NULL DEFAULT 7 CHECK (event_ttl_days > 0),
+  history_ttl_days integer NOT NULL DEFAULT 365 CHECK (history_ttl_days > 0),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO history_settings (id, retention_days)
-VALUES (1, 365) ON CONFLICT (id) DO NOTHING;
+INSERT INTO configuration.retention (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 `;
 
 export class HistoryDb {
@@ -113,15 +114,15 @@ export class HistoryDb {
   }
 
   /**
-   * Nightly retention pass. Reads history_settings.retention_days and deletes
-   * rows whose broker timestamp is older than the configured number of days.
+   * Nightly retention pass. Reads configuration.retention.history_ttl_days and
+   * deletes rows whose broker timestamp is older than that many days.
    */
   async runRetention() {
     await this.ensureSchema();
     const setting = await this.pool.query(
-      `SELECT retention_days FROM history_settings WHERE id = 1`,
+      `SELECT history_ttl_days FROM configuration.retention WHERE id = 1`,
     );
-    const days = Number(setting.rows[0]?.retention_days ?? 365);
+    const days = Number(setting.rows[0]?.history_ttl_days ?? 365);
     const cutoff = Date.now() - days * 86400 * 1000;
     let deleted = 0;
     for (;;) {
@@ -139,6 +140,14 @@ export class HistoryDb {
       if ((res.rowCount ?? 0) < 5000) break;
     }
     return { days, cutoff, deleted };
+  }
+
+  async readEventTtlDays() {
+    await this.ensureSchema();
+    const res = await this.pool.query(
+      `SELECT event_ttl_days FROM configuration.retention WHERE id = 1`,
+    );
+    return Number(res.rows[0]?.event_ttl_days ?? 7);
   }
 
   async close() {

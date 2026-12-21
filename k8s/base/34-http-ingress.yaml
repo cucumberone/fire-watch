@@ -90,6 +90,17 @@ spec:
             - { name: FW_STREAM_KEY,      value: "fw:stream:ingest" }
             # 202 only after this many replicas acknowledged the XADD (WAIT).
             - { name: FW_WAIT_REPLICAS,   value: "1" }
+
+            # ---- PostgreSQL configuration database (live ingest contract) ----
+            - { name: PGHOST,             value: history-db }
+            - { name: PGPORT,             value: "5432" }
+            - { name: PGDATABASE,         value: firewatch_history }
+            - { name: PGUSER,             value: firewatch }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: fire-watch-history, key: password }
+            - { name: PG_POOL_MAX,        value: "1" }
+            - { name: FW_SCHEMA_POLL_MS,  value: "5000" }
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits:   { cpu: 500m, memory: 384Mi }

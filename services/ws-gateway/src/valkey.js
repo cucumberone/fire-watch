@@ -825,7 +825,7 @@ export class ValkeyReader {
    * outliving it as an orphan list.
    */
   /**
-   * Read the global column configuration hash.
+   * Read the legacy global column configuration hash for one-time migration.
    *
    * Returns the RAW stored map (possibly empty). Merging it onto the defaults is
    * `mergeColumns` in columns.js, kept separate so the pure policy stays testable
@@ -876,7 +876,7 @@ export class ValkeyReader {
   }
 
   /**
-   * Read the global severity colour hash.
+   * Read the legacy global severity colour hash for one-time migration.
    *
    * Returns the RAW stored map (possibly empty). Merging onto the defaults is
    * `mergeSeverityColors` in severityColors.js, so an empty hash means "all
@@ -909,7 +909,7 @@ export class ValkeyReader {
     return true;
   }
 
-  /** Read the shared event-record retention setting, defaulting to seven days. */
+  /** Read the legacy shared event-record retention setting for one-time migration. */
   async readEventTtlDays() {
     const c = await this.connect();
     const raw = await c.hget(EVENT_TTL_KEY, 'days');
@@ -994,7 +994,7 @@ export class ValkeyReader {
   }
 
   /**
-   * Read the live ingest contract (`input-schema`).
+   * Read the legacy live ingest contract (`input-schema`) for one-time migration.
    *
    * Returns the RAW hash, or null when the key is absent. Absent is a real answer:
    * it means "never configured", and the client then renders its own copy of

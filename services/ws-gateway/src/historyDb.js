@@ -1,8 +1,8 @@
 
 /**
  * PostgreSQL reader/writer for the History tab.
- * The worker owns writes through the history sidecar; the gateway reads and
- * updates the one-row retention setting and appends operator delete rows.
+ * The worker owns history writes through the history sidecar; the gateway reads
+ * history and appends operator delete rows.
  */
 import pg from 'pg';
 
@@ -27,13 +27,6 @@ CREATE INDEX IF NOT EXISTS history_events_broker_ts_idx
   ON history_events (broker_ts DESC, delivery_id DESC);
 CREATE INDEX IF NOT EXISTS history_events_key_idx
   ON history_events (key, broker_ts DESC);
-CREATE TABLE IF NOT EXISTS history_settings (
-  id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  retention_days integer NOT NULL DEFAULT 365 CHECK (retention_days > 0),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-INSERT INTO history_settings (id, retention_days)
-VALUES (1, 365) ON CONFLICT (id) DO NOTHING;
 `;
 
 function mapRow(row) {
@@ -133,21 +126,6 @@ export class HistoryDb {
       values,
     );
     return res.rowCount ?? rows.length;
-  }
-
-  async readRetentionDays() {
-    await this.ensureSchema();
-    const res = await this.pool.query(`SELECT retention_days FROM history_settings WHERE id = 1`);
-    return Number(res.rows[0]?.retention_days || 365);
-  }
-
-  async writeRetentionDays(days) {
-    await this.ensureSchema();
-    await this.pool.query(
-      `UPDATE history_settings SET retention_days = $1, updated_at = now() WHERE id = 1`,
-      [days],
-    );
-    return days;
   }
 
   async close() {

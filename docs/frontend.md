@@ -144,7 +144,7 @@ asserts a `dist/app.*.css` exists before building the image.
 | `EVT_*` enrichment | `toViewEvent()` maps `payload.EVT_*` onto `device`, `agent`, `agentOwner`, `eventKey`, `environment`, `identifier`, `details`, `url` (§4.2b) |
 | Severity display | `FATAL` > `CRITICAL` > `WARNING` > `HARMLESS` > `CLOSE`; `HARMLESS` / `CLOSE` are retirement events and are green, not grey, because "resolved" is a success state |
 | Row colouring | opt-in, persisted; whole row tinted by severity with a 3px left bar. Off by default — at 1 000 events/min a fully tinted table is harder to scan |
-| Severity colours | built-in tokens overridden by the shared `config:severity-colors` palette (`severityPaletteVars`); badge/row colour follows the DISPLAYED label (§5.1) |
+| Severity colours | built-in tokens overridden by the shared `configuration.severity_colors` palette (`severityPaletteVars`); badge/row colour follows the DISPLAYED label (§5.1) |
 | Theme | `auto` (follow `prefers-color-scheme`) / `light` / `dark`, persisted in `localStorage`; `auto` is stored as the *absence* of the key so a later OS change still applies |
 | Buffering | render at most `N` rows (`EVENT_LIMIT` = 500) in the live table; older windows come from backfill. All events is capped at `ALL_EVENTS_LIMIT` = 1000 |
 | Live tail | its own **tab**, not a drawer under the alert table. See §5.5 for why the drawer was replaced |
@@ -495,8 +495,8 @@ Every severity is a token pair, so both themes stay legible. These are the
 **built-in defaults** (`SEVERITY_COLOR_DEFAULTS` in `lib.js` and
 `services/ws-gateway/src/severityColors.js`, mirrored as CSS tokens in
 `build.js`); an operator can override any of the five from **Configuration →
-Severity colours**, which stores the shared palette in Valkey
-`config:severity-colors` and emits CSS custom properties (`--sev-<key>-bg/fg`,
+Severity colours**, which stores the shared palette in PostgreSQL
+`configuration.severity_colors` and emits CSS custom properties (`--sev-<key>-bg/fg`,
 `--row-<key>`, `--row-<key>-fg`, `--bar-<key>`). The badge foreground is derived
 by luminance contrast, and the row tint by blending the colour over the theme
 background.

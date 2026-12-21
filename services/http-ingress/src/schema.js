@@ -18,25 +18,27 @@
  *     and as what a corrupt stored document degrades to;
  *   - `SchemaSource`         the poll loop that makes an operator's edit live.
  *
- * STORAGE. A Valkey hash at `input-schema`, two fields:
+ * STORAGE. One row of `configuration.ingest_schema` in PostgreSQL:
  *
- *   schema          JSON of the whole JSON Schema document
- *   identifierKeys  JSON array of `EVT_*` keys used to derive a missing identifier
+ *   schema          JSONB of the whole JSON Schema document
+ *   identifier_keys JSONB array of `EVT_*` keys used to derive a missing identifier
  *
- * A hash rather than two keys, because the two fields describe one decision and a
+ * One row rather than two keys, because the two fields describe one decision and a
  * key-by-key write could be read between the halves.
  */
 import { readFileSync } from 'node:fs';
+import pg from 'pg';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+
+const { Pool } = pg;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** Repo-root `schemas/`, resolved from this file so cwd does not matter. */
 export const SCHEMA_PATH = join(HERE, '..', '..', '..', 'schemas', 'event-ingest.schema.json');
 
-/** Valkey hash holding the live contract. */
-export const INPUT_SCHEMA_KEY = 'input-schema';
+/** Field names used by the stored record. */
 export const SCHEMA_FIELD = 'schema';
 export const IDENTIFIER_KEYS_FIELD = 'identifierKeys';
 
@@ -263,7 +265,7 @@ export function keyForIdentifier(id) {
 }
 
 /**
- * Read `input-schema` and compile it, once.
+ * Compile a stored contract record, once.
  *
  * Used by the verification scripts and by the tests, which need to know what the
  * ingress would accept without running the server.
@@ -289,18 +291,28 @@ export function compileStored(record) {
 }
 
 /**
- * The live contract: the file default, overridden by `input-schema` when present.
+ * The live contract: the file default, overridden by `configuration.ingest_schema`
+ * when present.
  *
- * POLLED, not subscribed. A poll is one HGETALL per interval on a key with two
- * fields, and it needs no second connection, no reconnect handling and no
- * missed-message recovery — a subscription that drops silently would leave the
- * ingress running a contract nobody can see it is not honouring. The refresh runs on
- * the same timer as the Valkey health probe, so it also recovers by itself after an
- * outage.
+ * POLLED, not subscribed. A poll is one SELECT per interval on a one-row table, and
+ * it needs no second connection, no reconnect handling and no missed-message
+ * recovery — a subscription that drops silently would leave the ingress running a
+ * contract nobody can see it is not honouring. The refresh recovers by itself after
+ * an outage.
  */
 export class SchemaSource {
-  constructor(valkey, log) {
-    this.valkey = valkey;
+  constructor(pgConfig, log) {
+    this.pool = new Pool({
+      host: pgConfig.pgHost,
+      port: pgConfig.pgPort,
+      database: pgConfig.pgDatabase,
+      user: pgConfig.pgUser,
+      password: pgConfig.pgPassword,
+      max: pgConfig.pgPoolMax,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 3000,
+    });
+    this.schemaReady = false;
     this.log = log;
     // Left null until `loadFallback()` runs, so a missing `schemas/` file surfaces
     // inside the startup try/catch (an obvious crash loop) instead of as a module
@@ -328,31 +340,47 @@ export class SchemaSource {
   }
 
   /**
-   * Read `input-schema` and swap the compiled contract if it changed.
+   * Read `configuration.ingest_schema` and swap the compiled contract if it changed.
    *
    * Any failure keeps the previous contract, so a transient read error or a
-   * half-written hash cannot stop ingestion. Returns true when something changed.
+   * half-applied write cannot stop ingestion. Returns true when something changed.
    */
   async refresh() {
-    let raw;
+    let row = null;
     try {
-      raw = await this.valkey.write((c) => c.hgetall(INPUT_SCHEMA_KEY));
+      if (!this.schemaReady) {
+        await this.pool.query(`
+          CREATE SCHEMA IF NOT EXISTS configuration;
+          CREATE TABLE IF NOT EXISTS configuration.ingest_schema (
+            id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+            schema jsonb NOT NULL,
+            identifier_keys jsonb NOT NULL DEFAULT '[]'::jsonb,
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+        `);
+        this.schemaReady = true;
+      }
+      const res = await this.pool.query(
+        `SELECT schema, identifier_keys FROM configuration.ingest_schema WHERE id = 1`,
+      );
+      row = res.rows[0] || null;
     } catch (err) {
       if (this.current.source !== 'file') {
-        this.log.warn('input-schema read failed, keeping the previous contract', { err: String(err) });
+        this.log.warn('configuration.ingest_schema read failed, keeping previous contract', { err: String(err) });
       }
       return false;
     }
 
-    if (!raw || !raw[SCHEMA_FIELD]) {
-      // Absent means "never configured". Not an error: the file default is the
-      // documented contract.
+    if (!row || !row.schema) {
       return this._swap('file', 'file', this.fallback, []);
     }
 
-    const compiled = compileStored(raw);
+    const compiled = compileStored({
+      schema: JSON.stringify(row.schema),
+      identifierKeys: JSON.stringify(row.identifier_keys ?? []),
+    });
     if (!compiled.ok) {
-      this.log.error('stored input-schema is invalid, keeping the current contract', {
+      this.log.error('stored configuration.ingest_schema is invalid, keeping current contract', {
         reason: compiled.message,
       });
       return false;
@@ -363,7 +391,11 @@ export class SchemaSource {
       .digest('hex')
       .slice(0, 12);
 
-    return this._swap('valkey', version, compiled.schema, compiled.identifierKeys);
+    return this._swap('postgres', version, compiled.schema, compiled.identifierKeys);
+  }
+
+  async close() {
+    await this.pool.end();
   }
 
   _swap(source, version, schema, identifierKeys) {

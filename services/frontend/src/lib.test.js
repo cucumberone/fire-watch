@@ -1402,6 +1402,7 @@ test('a stored document replaces the default rather than merging with it', () =>
     properties: { EVT_Device: { type: 'string' } },
     required: ['EVT_Device'],
   };
+  assert.deepEqual(ingestSchemaKeys(resolveIngestSchema(stored, 'postgres')), ['EVT_Device']);
   assert.deepEqual(ingestSchemaKeys(resolveIngestSchema(stored, 'valkey')), ['EVT_Device']);
   assert.equal(resolveIngestSchema(null, 'file').properties.EVT_Agent.type, 'string');
 });

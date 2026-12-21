@@ -5,9 +5,9 @@
  * GUI, and records whether it deserves a COLUMN of its own or should only appear in
  * the Information panel.
  *
- * GLOBAL, not per-user. It lives in Valkey (`config:columns`) so every browser and
- * every pod agrees, and a change is broadcast so nobody has to reload. A
- * per-browser preference would mean two operators looking at the same incident and
+ * GLOBAL, not per-user. It lives in PostgreSQL (`configuration.columns`) so every
+ * browser and every pod agrees, and a change is broadcast so nobody has to reload.
+ * A per-browser preference would mean two operators looking at the same incident and
  * seeing different columns — and no way to tell whose view was the intended one.
  *
  * THE ALLOWLIST IS THE SCHEMA'S. `COLUMN_KEYS` mirrors
@@ -18,7 +18,7 @@
  * cheaper way to keep them honest than copying a directory in for one feature.
  */
 
-/** Hash holding the configuration. Field = EVT key, value = JSON. */
+/** Legacy Valkey hash name kept for migration reads. */
 export const COLUMNS_KEY = 'config:columns';
 
 /**

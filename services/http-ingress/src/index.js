@@ -28,15 +28,15 @@ import { createLogger } from './log.js';
 import { ValkeyClient } from './valkey.js';
 import { StreamWriter } from './stream.js';
 import { normaliseBatch, streamFields, BadRequest } from './normalise.js';
-import { SchemaSource, INPUT_SCHEMA_KEY, SCHEMA_PATH } from './schema.js';
+import { SchemaSource, SCHEMA_PATH } from './schema.js';
 import { checkStorm } from './storm.js';
 
 const cfg = loadConfig();
 const log = createLogger(cfg.logLevel);
 const valkey = new ValkeyClient(cfg, log);
 const stream = new StreamWriter(cfg, valkey, log);
-// The ingest contract: the file default, overridden by `input-schema`.
-const schemaSource = new SchemaSource(valkey, log);
+// The ingest contract: the file default, overridden by `configuration.ingest_schema`.
+const schemaSource = new SchemaSource(cfg, log);
 let valkeyUp = false;
 
 let requests = 0;
@@ -227,8 +227,8 @@ async function main() {
   // degraded container into an obvious crash loop that the readiness probe and the
   // pod status both report immediately.
   //
-  // Even when `input-schema` exists in Valkey, this file is still required: it is
-  // what a corrupt or unreadable config degrades to.
+  // Even when `configuration.ingest_schema` has a stored contract, this file is
+  // still required: it is what a corrupt or unreadable config degrades to.
   try {
     const fallback = schemaSource.loadFallback();
     log.info('ingest schema loaded', {
@@ -252,7 +252,7 @@ async function main() {
     sentinels: cfg.sentinels.length,
     maxBatch: cfg.maxBatch,
     authEnabled: Boolean(cfg.ingestToken),
-    contractKey: INPUT_SCHEMA_KEY,
+    contractDb: 'configuration.ingest_schema',
   });
 
   server.listen(cfg.port, '0.0.0.0', () => {
@@ -265,13 +265,13 @@ async function main() {
     const up = await valkey.ping();
     if (up !== valkeyUp) log[up ? 'info' : 'warn'](up ? 'valkey reachable' : 'valkey unreachable');
     valkeyUp = up;
-    // Refresh the contract on the same tick. Both need Valkey, and one round trip
-    // per interval is nothing next to the write path — whereas a missed edit that
-    // only lands on restart is the failure this feature exists to remove.
-    if (up) await schemaSource.refresh();
   };
   await probe();
   setInterval(probe, 5000).unref();
+  // The ingest contract is stored in PostgreSQL now. Refresh it independently of
+  // Valkey health so a Valkey outage cannot freeze an operator's schema edit.
+  await schemaSource.refresh();
+  setInterval(() => { schemaSource.refresh(); }, cfg.schemaPollMs).unref();
 }
 
 async function shutdown(signal) {
@@ -279,6 +279,7 @@ async function shutdown(signal) {
   // Stop accepting first; in-flight requests finish their XADD/WAIT and answer.
   server.close(async () => {
     await valkey.quit();
+    await schemaSource.close();
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 15000).unref();

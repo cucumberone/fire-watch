@@ -11,7 +11,6 @@
  * library and every command are the same.
  */
 import Redis from 'ioredis';
-import { EVENT_TTL_CONFIG_KEY } from './config.js';
 
 export class ValkeyClient {
   constructor(cfg, log) {
@@ -176,10 +175,6 @@ export class ValkeyClient {
       }
       return id;
     });
-  }
-
-  async readEventTtlDays() {
-    return this.write((c) => c.hget(EVENT_TTL_CONFIG_KEY, 'days'));
   }
 
   async quit() {

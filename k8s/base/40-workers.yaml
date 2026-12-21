@@ -124,6 +124,7 @@ spec:
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: { name: fire-watch-history, key: password }
+            - { name: PG_POOL_MAX,             value: "1" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: 500m, memory: 512Mi }
@@ -182,7 +183,7 @@ spec:
             - { name: PGDATABASE, value: firewatch_history }
             - { name: PGUSER, value: firewatch }
             - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: fire-watch-history, key: password } } }
-            - { name: PG_POOL_MAX, value: "2" }
+            - { name: PG_POOL_MAX, value: "1" }
           resources:
             requests: { cpu: 20m, memory: 48Mi }
             limits:   { cpu: 200m, memory: 128Mi }

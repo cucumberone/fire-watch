@@ -56,8 +56,9 @@ one moves `lastSeen`, increments `count` and does not create a record. That is t
 requested behaviour — "update Last occurrence and drop the duplicate event" — and it
 is why storage now grows with **conditions**, not deliveries.
 
-The fold refreshes the record's `PEXPIRE` from the global `config:event-ttl`
-setting, configured in days under Configuration (7 days by default). A saved change
+The fold refreshes the record's `PEXPIRE` from the global
+`configuration.retention.event_ttl_days` setting, configured in days under
+Configuration (7 days by default). A saved change
 applies when each key is next written; it does not sweep existing keys. The sizing
 model and Valkey limits cover the 7-day default ([sizing.md](sizing.md)).
 
@@ -88,7 +89,7 @@ before the fold ([history.md](history.md)):
 | | `fw:stream:history` + PostgreSQL `history_events` |
 |---|---|
 | purpose | a read model for the UI: "how many times did this fire, and when" |
-| retention | PostgreSQL `history_settings`, 365 days default |
+| retention | PostgreSQL `configuration.retention.history_ttl_days`, 365 days default |
 | queryable | `op: history`, bounded |
 | on a total PVC loss | gone with the data — there is no copy outside Valkey ([persistence-and-durability.md](persistence-and-durability.md) §4) |
 

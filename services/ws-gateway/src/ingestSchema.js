@@ -21,13 +21,13 @@
  *   way: a document the gateway accepted but the ingress refuses is stored, reported
  *   as saved, and then silently ignored at ingest time.
  *
- * STORAGE. `input-schema`, one hash, two fields:
+ * STORAGE. `configuration.ingest_schema`, one row, two fields:
  *
- *   schema          JSON of the JSON Schema document
- *   identifierKeys  JSON array of `EVT_*` keys used to derive a missing identifier
+ *   schema          JSONB of the JSON Schema document
+ *   identifierKeys  JSONB array of `EVT_*` keys used to derive a missing identifier
  */
 
-/** Valkey hash holding the live contract. */
+/** Legacy Valkey hash name kept for migration reads. */
 export const INPUT_SCHEMA_KEY = 'input-schema';
 export const SCHEMA_FIELD = 'schema';
 export const IDENTIFIER_KEYS_FIELD = 'identifierKeys';
@@ -215,7 +215,7 @@ export function validateSetIngestSchema(frame) {
  * The wire frame carrying the live contract.
  *
  * `source` distinguishes "nothing stored, use your defaults" (`file`) from an
- * operator's document (`valkey`). `schema` is null on `file`, because the gateway
+ * operator's document (`postgres`). `schema` is null on `file`, because the gateway
  * does not ship the default document — the client renders it.
  *
  * `identifierKeyChoices` is the list the picker must always offer even when it is

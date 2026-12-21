@@ -1,6 +1,7 @@
 # Nightly retention job for the PostgreSQL history database.
-# It reads history_settings.retention_days (default 365) and deletes rows older
-# than that window. The history-writer sidecar enforces the 100 MiB capacity cap.
+# It reads configuration.retention.history_ttl_days (default 365) and deletes
+# rows older than that window. The history-writer sidecar enforces the 100 MiB
+# capacity cap.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -41,6 +42,7 @@ spec:
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef: { name: fire-watch-history, key: password }
+                - { name: PG_POOL_MAX, value: "1" }
                 - { name: FW_LOG_LEVEL, value: info }
               resources:
                 requests: { cpu: 10m, memory: 32Mi }

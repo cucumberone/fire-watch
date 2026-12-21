@@ -41,7 +41,7 @@ The canvas shows the `fire-watch` namespace boundary, all planned pods, the two 
 - [Frontend](docs/frontend.md) — static React + MUI app, Routes, CSP, Event Storm tab
 - [Networking](docs/networking.md) — Services, Routes, ports, network exposure
 - [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, `XADD` + `WAIT`, per-(device, eventKey) storm shedding
-- [Configuration](docs/configuration.md) — Data to columns, Ingest schema, Severity colours, Event retention and History retention (`config:columns`, `input-schema`, `config:severity-colors`, `config:event-ttl`, PostgreSQL `history_settings`)
+- [Configuration](docs/configuration.md) — Data to columns, Ingest schema, Severity colours, Event retention and History retention (PostgreSQL `configuration` schema: `columns`, `ingest_schema`, `severity_colors`, `retention`)
 - [Acknowledgement](docs/acknowledge.md) — operator ack, close and delete
 - [Operator Journal](docs/journal.md) — append-only notes per incident
 - [History](docs/history.md) — the per-delivery audit trail (`hist:` + `idx:history`)

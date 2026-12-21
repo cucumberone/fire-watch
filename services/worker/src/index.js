@@ -28,6 +28,7 @@ import { ValkeyClient } from './valkey.js';
 import { bareKeyFor } from './keygen.js';
 import { FoldScript, persistEvent, reconcileEventIndex, recordDelivery, deliveryIdFor } from './store.js';
 import { StreamConsumer } from './stream.js';
+import { HistoryDb } from './historyDb.js';
 
 const cfg = loadConfig();
 const log = createLogger(cfg.logLevel);
@@ -38,6 +39,7 @@ const valkey = new ValkeyClient(cfg, log);
 const streamConn = new ValkeyClient(cfg, log);
 const fold = new FoldScript(cfg.foldScriptPath, log, cfg.foldReloadMs);
 const consumer = new StreamConsumer(cfg, streamConn, valkey, log);
+const configDb = new HistoryDb(cfg, log);
 
 let draining = false;
 let lastWriteOk = false;
@@ -288,7 +290,7 @@ async function processBatch(entries) {
 
 async function refreshEventTtl() {
   try {
-    const rawDays = await valkey.readEventTtlDays();
+    const rawDays = await configDb.readEventTtlDays();
     if (rawDays === null || rawDays === undefined) return;
     const seconds = eventTtlSecondsFromDays(rawDays);
     if (cfg.eventTtl !== seconds) {
@@ -430,6 +432,7 @@ async function shutdown(signal) {
   await loopDone;
   await streamConn.quit();
   await valkey.quit();
+  await configDb.close();
   server.close(() => process.exit(0));
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

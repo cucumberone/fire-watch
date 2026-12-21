@@ -209,7 +209,7 @@ const OPERATOR_KEY = 'fw:operator';
 // Live events should not be reset to Alerts every reload.
 const TAB_KEY = 'fw:tab';
 // Which enriched columns THIS browser hides. Per-browser on purpose: what a header is
-// CALLED is a team convention (stored in Valkey, shared), but which columns an
+// CALLED is a team convention (stored in PostgreSQL, shared), but which columns an
 // operator wants on screen is personal — two people triaging the same incident can
 // reasonably want different densities, and neither is "the intended view".
 const HIDDEN_COLS_KEY = 'fw:hiddenColumns';
@@ -790,7 +790,7 @@ function useSocket(config) {
   // first reply — the pre-feature column names — and an unreachable gateway degrades
   // to that rather than to an empty table.
   const [columns, setColumns] = useState(() => mergeColumns({}));
-  // Global severity palette (config:severity-colors), merged over the defaults.
+  // Global severity palette (configuration.severity_colors), merged over the defaults.
   const [severityColors, setSeverityColors] = useState(() => mergeSeverityColors({}));
   const [eventTtlDays, setEventTtlDays] = useState(DEFAULT_EVENT_TTL_DAYS);
   const [historyRetentionDays, setHistoryRetentionDays] = useState(DEFAULT_HISTORY_RETENTION_DAYS);
@@ -1297,7 +1297,7 @@ function useSocket(config) {
       setIngestContract({
         schema: frame.schema ?? null,
         identifierKeys: Array.isArray(frame.identifierKeys) ? frame.identifierKeys : [],
-        source: frame.source === 'valkey' ? 'valkey' : 'file',
+        source: (frame.source === 'postgres' || frame.source === 'valkey') ? 'postgres' : 'file',
       });
       return;
     }
@@ -1977,7 +1977,7 @@ function useSocket(config) {
  * Which columns to show, as a dropdown in the header.
  *
  * LOCAL, not shared. What a header is *called* is a team convention and lives in
- * Valkey so every board reads the same (Data to columns). Which columns an operator
+ * PostgreSQL so every board reads the same (Data to columns). Which columns an operator
  * wants on screen is a per-glance preference — you notice a column is in the way while
  * reading — so it is remembered per browser and never broadcast.
  *
@@ -2804,7 +2804,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
  * Maps each `EVT_*` key the ingress accepts onto the name it is shown under, and
  * whether it gets a column of its own or only appears in the Information panel.
  *
- * GLOBAL. The save goes to the gateway, which stores it in Valkey and broadcasts it,
+ * GLOBAL. The save goes to the gateway, which stores it in PostgreSQL and broadcasts it,
  * so every operator and every pod sees one configuration. That is the requirement:
  * two people looking at the same incident must not be looking at different columns.
  *
@@ -2954,8 +2954,8 @@ function pickEditable(map) {
  * Configuration → Severity colours.
  *
  * Maps each internal severity onto the colour its badge and row use. GLOBAL, like
- * Data to columns: saved to the gateway (Valkey `config:severity-colors`) and
- * broadcast, so every operator sees the same palette.
+ * Data to columns: saved to the gateway (PostgreSQL `configuration.severity_colors`)
+ * and broadcast, so every operator sees the same palette.
  *
  * Editing is local until Save, for the same reason as the column names: a colour
  * written on every picker input would flash half-finished palettes onto other
@@ -3141,9 +3141,9 @@ function contrastTextForPreview(hex) {
  * Two decisions on one page, because they are one contract:
  *
  *   1. WHICH KEYS the ingress accepts. Starts as `schemas/event-ingest.schema.json`
- *      and an operator can add keys to it. The ingress reads the result from Valkey
- *      (`input-schema`) on a poll, so a save takes effect within seconds and needs no
- *      redeploy.
+ *      and an operator can add keys to it. The ingress reads the result from
+ *      PostgreSQL (`configuration.ingest_schema`) on a poll, so a save takes effect
+ *      within seconds and needs no redeploy.
  *
  *   2. WHICH KEYS mint an identity when `EVT_Identifier` arrives empty. The resulting
  *      hash becomes the record key for that event (`event:<32 hex>`), computed by the
@@ -3185,7 +3185,7 @@ function IngestSchemaPanel({ contract, onSave, operatorName }) {
     // Compare against what the SERVER holds, not against what was rendered: an
     // untouched install renders the built-in default while the server holds nothing,
     // and that must not read as "unsaved changes".
-    const storedSchema = contract?.source === 'valkey' ? contract.schema : null;
+    const storedSchema = contract?.source === 'postgres' ? contract.schema : null;
     const storedKeys = contract?.identifierKeys ?? [];
     const schemaChanged = JSON.stringify(draft) !== JSON.stringify(
       storedSchema ?? defaultIngestSchema(),
@@ -3250,7 +3250,7 @@ function IngestSchemaPanel({ contract, onSave, operatorName }) {
     onSave({ schema: draft, identifierKeys: keys }, operatorName || undefined);
   };
 
-  const source = contract?.source === 'valkey' ? 'stored' : 'the built-in default';
+  const source = contract?.source === 'postgres' ? 'stored' : 'the built-in default';
 
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -3275,8 +3275,8 @@ function IngestSchemaPanel({ contract, onSave, operatorName }) {
       </Stack>
 
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1, maxWidth: 820 }}>
-        The keys the HTTP ingress accepts. It re-reads this contract from Valkey every
-        few seconds, so a save applies without a redeploy. Currently reading{' '}
+        The keys the HTTP ingress accepts. It re-reads this contract from PostgreSQL
+        every few seconds, so a save applies without a redeploy. Currently reading{' '}
         <strong>{source}</strong>. The six keys marked <em>required by the pipeline</em>{' '}
         cannot be removed: the record key, the severity mapping and the table columns are
         built on them. Tick a key to include it in the identifier hash, described at the

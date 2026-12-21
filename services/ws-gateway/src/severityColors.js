@@ -2,15 +2,16 @@
  * Severity colour configuration.
  *
  * Maps each internal severity onto the colour its badge and row use. GLOBAL, like
- * the data-to-columns configuration: it lives in Valkey (`config:severity-colors`)
- * and is broadcast on change, so every operator and every pod sees one palette.
+ * the data-to-columns configuration: it lives in PostgreSQL
+ * (`configuration.severity_colors`) and is broadcast on change, so every operator
+ * and every pod sees one palette.
  *
  * Keys are the internal severities the tables render. FATAL is included even though
  * the ingest schema has no FATAL producer value — the internal scale has five
  * values and the colour picker should cover all five.
  */
 
-/** Hash holding the configuration. Field = severity, value = JSON `{color}`. */
+/** Legacy Valkey hash name kept for migration reads. */
 export const SEVERITY_COLORS_KEY = 'config:severity-colors';
 
 /**

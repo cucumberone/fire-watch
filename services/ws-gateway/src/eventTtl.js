@@ -2,6 +2,7 @@
  * Global event-record retention configuration.
  */
 
+/** Legacy Valkey hash name kept for migration reads. */
 export const EVENT_TTL_KEY = 'config:event-ttl';
 export const DEFAULT_EVENT_TTL_DAYS = 7;
 const SECONDS_PER_DAY = 86400;

@@ -1,6 +1,6 @@
 # Configuration
 
-The four configuration pages, reached from the left navigation rail:
+The five configuration pages, reached from the left navigation rail:
 
 1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
    shown in the GUI.
@@ -20,8 +20,8 @@ operator's rename silently changed everyone's visible set.
 
 ## 1. Global, not per-user
 
-The configuration lives in Valkey at `config:columns` and is broadcast on change, so
-**every user of this Fire-Watch sees one set of columns**.
+The configuration lives in PostgreSQL in the `configuration` schema (see §14) and is
+broadcast on change, so **every user of this Fire-Watch sees one set of columns**.
 
 A per-browser preference would mean two operators looking at the same incident and
 seeing different columns, with no way to tell whose view was the intended one. That
@@ -29,21 +29,21 @@ is the opposite of what a board is for, so the choice was not offered.
 
 | | |
 |---|---|
-| Storage | `config:columns`, a hash: field = `EVT_*` key, value = `{label}` (the validator still requires an `asColumn` boolean and the UI sends the default; stored labels are what the frontend `mergeColumns` applies) |
-| Lifetime | **no TTL** |
+| Storage | PostgreSQL `configuration.columns` (`event_key` PK, `label`, `as_column`, `locked`, `updated_at`) |
+| Lifetime | **no expiry** — rows persist until rewritten or deleted by an operator configuration save |
 | Who writes | the gateway (`op: setColumns`), after validating against the schema |
 | Who reads | the frontend, via `op: columns` on every connect |
 
-**No TTL** is deliberate. Configuration that expired would silently revert every
+**No expiry** is deliberate. Configuration that expired would silently revert every
 column name to its default on some later day — indistinguishable from a lost edit,
 and only noticeable during an incident when someone wonders why the headers changed.
 
-## 2. An empty hash means "all defaults"
+## 2. An empty store means "all defaults"
 
 `mergeColumns()` overlays whatever is stored onto the built-in defaults, so:
 
-- a fresh install has **no** `config:columns` key at all, and renders exactly as it
-  did before this feature existed;
+- a fresh install has **no rows** in `configuration.columns` at all, and renders
+  exactly as it did before this feature existed;
 - a key added to the schema later appears automatically, with its default name,
   instead of being invisible until somebody remembers to edit the config;
 - a partially-written store cannot blank a column.
@@ -169,27 +169,27 @@ The second configuration page. It edits two things that are one contract:
 2. **Which keys mint an identity when `EVT_Identifier` arrives empty.** The
    resulting hash becomes the record key.
 
-Both are stored in one Valkey hash at `input-schema` and applied by the HTTP
+Both are stored in one row of `configuration.ingest_schema` and applied by the HTTP
 ingress **without a redeploy**.
 
 ### 10.1 Storage
 
 | | |
 |---|---|
-| Key | `input-schema`, a hash |
-| `schema` | the whole JSON Schema document, as JSON |
-| `identifierKeys` | JSON array of `EVT_*` keys used for the identifier hash |
-| Lifetime | **no TTL** |
+| Storage | PostgreSQL `configuration.ingest_schema` row `id=1` |
+| `schema` | the whole JSON Schema document, as JSONB |
+| `identifier_keys` | JSONB array of `EVT_*` keys used for the identifier hash |
+| Lifetime | **no expiry** |
 | Who writes | the gateway (`op: setIngestSchema`), after validating both halves |
 | Who reads | the **HTTP ingress**, on a 5 s poll; the frontend via `op: ingestSchema` |
 
-One hash, not two keys: the two fields describe a single decision, and a key-by-key
+One row, not two keys: the two fields describe a single decision, and a key-by-key
 write could be read between the halves — a stored selection naming a key the stored
 schema had just dropped would make the ingress hash a field that never arrives.
 
-**No TTL**, for the same reason `config:columns` has none: a contract that expired
-would silently stop accepting a key on some later day, and the producer's `400`
-would point at its payload rather than at this.
+**No expiry**, for the same reason `configuration.columns` has none: a contract that
+expired would silently stop accepting a key on some later day, and the producer's
+`400` would point at its payload rather than at this.
 
 ### 10.2 The file is still the default, and the fallback
 
@@ -198,10 +198,10 @@ load-bearing:
 
 | Situation | Contract in force |
 |---|---|
-| `input-schema` absent | the file |
-| `input-schema` unreadable / not JSON / fails validation | the **previous** contract; the file at boot |
-| `input-schema` valid | the stored document |
-| Valkey unreachable | the previous contract (ingestion continues) |
+| `configuration.ingest_schema` absent | the file |
+| `configuration.ingest_schema` unreadable / fails validation | the **previous** contract; the file at boot |
+| `configuration.ingest_schema` valid | the stored document |
+| PostgreSQL unreachable | the previous contract (ingestion continues) |
 
 A corrupted config therefore degrades to "no new keys accepted", never to "nothing
 is accepted". The ingress logs the reason at `error` and keeps serving.
@@ -329,17 +329,17 @@ promise a control that does nothing. Count and the two occurrence columns are pa
 the fixed layout for the same kind of reason — a row with no time reference is not
 useful.
 
-**Renames come from here, visibility does not.** The picker reads `config:columns`
-for the labels, so a renamed header shows the operator's name in the menu. It writes
-only to `localStorage`. The menu also offers **Reset to defaults**, which restores
-`defaultHidden()`.
+**Renames come from here, visibility does not.** The picker reads the
+`configuration.columns` labels, so a renamed header shows the operator's name in the
+menu. It writes only to `localStorage`. The menu also offers **Reset to defaults**,
+which restores `defaultHidden()`.
 
 ### 10.1.1 Operator-added keys
 
 Data to columns lists **every key the ingest contract declares**, not just the
 client's build-time copy: `COLUMN_KEYS` first (it carries the presentation order and
-the `locked` flags), then any key from `input-schema` that it does not know. Without
-that union, a key added from Configuration → Ingest schema could never be given a
+the `locked` flags), then any key from `configuration.ingest_schema` that it does not
+know. Without that union, a key added from Configuration → Ingest schema could never be given a
 name — the one thing the page exists to do.
 
 The gateway accepts those names too. Its allowlist was `COLUMN_KEYS` exactly, so it
@@ -362,8 +362,8 @@ producer values each row covers).
 
 | | |
 |---|---|
-| Storage | Valkey hash `config:severity-colors`, field = severity, value = `{color}` |
-| Lifetime | **no TTL** |
+| Storage | PostgreSQL `configuration.severity_colors` (`severity` PK, `color`, `updated_at`) |
+| Lifetime | **no expiry** |
 | Who writes | the gateway (`op: setSeverityColors`), after validating every colour |
 | Who reads | the frontend, via `op: severityColors` on every connect; broadcast on change |
 | Defaults | the CSS tokens in `build.js` / `SEVERITY_COLOR_DEFAULTS` (`#000000`, `#dc2626`, `#f59e0b`, `#16a34a`, `#15803d`) |
@@ -395,12 +395,12 @@ badge, row tint and the coloured left bar cannot disagree.
 
 The fourth Configuration page sets how many days event hashes are retained in
 Valkey. The default is **7 days**, matching the baseline capacity model in
-[sizing.md](sizing.md). The setting is global and persisted in Valkey:
+[sizing.md](sizing.md). The setting is global and persisted in PostgreSQL:
 
 | | |
 |---|---|
-| Key | `config:event-ttl`, hash field `days` |
-| Lifetime | no TTL |
+| Storage | PostgreSQL `configuration.retention` row `id=1`, column `event_ttl_days` |
+| Lifetime | no expiry |
 | Who writes | the gateway (`op: setEventTtl`) |
 | Who reads | workers, polling every 5 seconds; the gateway and frontend |
 | Default | 7 days |
@@ -425,7 +425,7 @@ PostgreSQL `history_events` table. The default is **365 days**.
 
 | | |
 |---|---|
-| Key | PostgreSQL `history_settings` row `id=1`, column `retention_days` |
+| Storage | PostgreSQL `configuration.retention` row `id=1`, column `history_ttl_days` |
 | Who writes | the gateway (`op: setHistoryRetention`) |
 | Who reads | gateway and frontend; the nightly `history-retention` CronJob |
 | Default | 365 days |
@@ -444,3 +444,34 @@ window. The 100 MiB history database also enforces a capacity guard in the
 The setting is broadcast on `fw:ch:alerts` after a durable write. If the gateway
 cannot read or write it, the history retention request returns an error; the form
 keeps its draft for retry.
+
+## 14. Storage schema
+
+All five configuration pages live in the PostgreSQL `configuration` schema:
+
+| Table | Contents |
+|---|---|
+| `configuration.columns` | Data to columns: `event_key` → `label`, `as_column`, `locked` |
+| `configuration.severity_colors` | Severity colours: `severity` → `color` |
+| `configuration.ingest_schema` | Ingest schema: one row `id=1` with `schema` JSONB and `identifier_keys` JSONB |
+| `configuration.retention` | Event TTL (`event_ttl_days`) and history retention (`history_ttl_days`), one row `id=1` |
+| `configuration.migrations` | One-time legacy migration ledger |
+
+The gateway is the only writer; the HTTP ingress reads `ingest_schema` on a poll and
+the worker and nightly retention job read `configuration.retention`. Every row
+persists in the PostgreSQL data volume.
+
+## 15. Migration from Valkey and `history_settings`
+
+On gateway startup, one time per install, `ConfigDb.migrateLegacy` moves:
+
+- `config:columns` → `configuration.columns`
+- `config:severity-colors` → `configuration.severity_colors`
+- `input-schema` → `configuration.ingest_schema`
+- `config:event-ttl` → `configuration.retention.event_ttl_days`
+- `public.history_settings.retention_days` → `configuration.retention.history_ttl_days`, then drops `public.history_settings`
+
+Existing PostgreSQL rows win, each migration is recorded in
+`configuration.migrations`, and a failed legacy read is retried on the next startup.
+The old Valkey keys are left in place as a read-only backup; the gateway no longer
+writes them.

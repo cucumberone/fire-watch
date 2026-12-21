@@ -538,7 +538,7 @@ export function defaultIngestSchema() {
  * genuinely dropped on purpose.
  */
 export function resolveIngestSchema(stored, source) {
-  if (source === 'valkey' && stored && stored.properties) return stored;
+  if ((source === 'postgres' || source === 'valkey') && stored && stored.properties) return stored;
   return defaultIngestSchema();
 }
 

@@ -108,18 +108,18 @@ Rules:
 
 | Key / channel | Type | Purpose | TTL |
 |---|---|---|---|
-| `event:<32 hex>` | hash | ONE record per CONDITION: payload fields, `state`, `severity`, `count`, `firstSeen`, `lastSeen`, `lastId` (stream entry id), `eventId` (producer id), ack and closure fields, `watermark` | `config:event-ttl` in days; default 7 days (see [configuration.md](configuration.md) §12) |
+| `event:<32 hex>` | hash | ONE record per CONDITION: payload fields, `state`, `severity`, `count`, `firstSeen`, `lastSeen`, `lastId` (stream entry id), `eventId` (producer id), ack and closure fields, `watermark` | `configuration.retention.event_ttl_days` in days; default 7 days (see [configuration.md](configuration.md) §12) |
 | `idx:event:all` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Global timeline. Backs All events, which cannot be answered from `idx:source:*` without a SCAN | pruned by the worker ([workers.md](workers.md) §4) |
 | `idx:event:open` | sorted set, score = last activity ms | The open set, so a client can be given a snapshot without `SCAN event:*` ([websocket-server.md](websocket-server.md) §3.1) | members removed by the fold on retirement |
 | `idx:event:closed` | sorted set, score = `closedAt` ms | The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two | event retention, via the worker's index prune |
 | `idx:source:{device}` | sorted set, score = **arrival ts** (`brokerTs`) ms, member = bare key | Per-device timeline for the filtered tail | pruned to the event-retention window |
 | `journal:<32 hex>` | list | Operator notes, append-only | 7d, refreshed on append |
 | `fw:stream:history` | stream | Durable hand-off consumed by `history-writer` into PostgreSQL `history_events` | none; XACK+XDEL after PostgreSQL commit |
-| `history_events` | PostgreSQL table | Per-delivery audit trail; nightly 365-day default retention | `history_settings.retention_days`, 100 MiB capacity guard |
-| `config:columns` | hash | Data-to-columns overrides (labels, asColumn) | none |
-| `input-schema` | hash | Live ingest contract (`schema`, `identifierKeys`) | none |
-| `config:severity-colors` | hash | Severity palette (badge/row colours) | none |
-| `config:event-ttl` | hash | Global event-record TTL in days | none |
+| `history_events` | PostgreSQL table | Per-delivery audit trail; nightly 365-day default retention | `configuration.retention.history_ttl_days`, 100 MiB capacity guard |
+| `configuration.columns` | PostgreSQL table | Data-to-columns overrides (labels, asColumn, locked) | none |
+| `configuration.ingest_schema` | PostgreSQL table | Live ingest contract (`schema`, `identifier_keys`) | none |
+| `configuration.severity_colors` | PostgreSQL table | Severity palette (badge/row colours) | none |
+| `configuration.retention` | PostgreSQL table | Event-record TTL days + history retention days | none |
 | `storm:<hash>` | string | Per-(device, eventKey) fixed-window counter | `FW_STORM_WINDOW_MS` |
 | `storm:rec:<hash>` | hash | Event Storm breach record | `FW_STORM_RECORD_TTL_MS` |
 | `fw:stream:ingest` | stream + group `workers` | Ingest queue: entries in flight between XADD and the worker's XACK+XDEL | none; entries are deleted after the fold write, never trimmed |

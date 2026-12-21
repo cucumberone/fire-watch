@@ -47,6 +47,15 @@ export function loadConfig() {
       }),
     masterName: required('VALKEY_MASTER_NAME'),
     valkeyPassword: required('VALKEY_PASSWORD'),
+
+    // PostgreSQL configuration database (live ingest contract).
+    pgHost: optional('PGHOST', 'history-db'),
+    pgPort: int('PGPORT', 5432),
+    pgDatabase: optional('PGDATABASE', 'firewatch_history'),
+    pgUser: optional('PGUSER', 'firewatch'),
+    pgPassword: optional('PGPASSWORD', optional('VALKEY_PASSWORD', '')),
+    pgPoolMax: int('PG_POOL_MAX', 2),
+    schemaPollMs: int('FW_SCHEMA_POLL_MS', 5000),
     streamKey: optional('FW_STREAM_KEY', 'fw:stream:ingest'),
     // Replicas that must acknowledge the XADD before we answer 202. Matches
     // min-replicas-to-write.

@@ -136,6 +136,10 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `SENTINELS` | — | `host:port` list of the Sentinels |
 | `VALKEY_MASTER_NAME` | — | Sentinel monitor name |
 | `VALKEY_PASSWORD` | — | from `Secret/fire-watch-valkey` |
+| `PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` | `history-db` / `5432` / `firewatch_history` / `firewatch` | configuration database |
+| `PGPASSWORD` | — | from `Secret/fire-watch-history` key `password` |
+| `PG_POOL_MAX` | `1` | PostgreSQL pool size per ingress pod |
+| `FW_SCHEMA_POLL_MS` | `5000` | how often the live ingest contract is re-read |
 | `FW_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
 The gateway's operator close appends to the same stream with `src operator` ([event-lifecycle.md](event-lifecycle.md) §8.2), so the worker path is identical for both producers.
@@ -220,7 +224,7 @@ That last check is the one that matters: **if the ingress ever answers 202 while
 Four, because external producers vary. The canonical shape is the `EVT_*` contract
 specified in [event-schema.md](event-schema.md) and enforced from
 the document in force — `schemas/event-ingest.schema.json`, or the operator's stored
-override at `input-schema` ([configuration.md](configuration.md) §10):
+override at `configuration.ingest_schema` ([configuration.md](configuration.md) §10):
 
 ```json
 { "EVT_Device": "core-sw-07", "EVT_EventKey": "net.link.down",
@@ -285,21 +289,22 @@ create a second, invisible alert key.
 
 The schema this component validates against is **not fixed at build time**. At boot
 it loads `schemas/event-ingest.schema.json` from the image, then every 5 s it reads
-`input-schema` from Valkey and swaps in whatever an operator stored from
-Configuration → Ingest schema ([configuration.md](configuration.md) §10).
+`configuration.ingest_schema` from PostgreSQL and swaps in whatever an operator
+stored from Configuration → Ingest schema ([configuration.md](configuration.md) §10).
 
 ```text
 main()                       load schemas/event-ingest.schema.json   (fail fast)
-  └─ setInterval(5s)         HGETALL input-schema → validate → compile → swap
+  └─ setInterval(5s)         SELECT configuration.ingest_schema → validate → compile → swap
 request path                 schemaSource.get()  — a property read, no round trip
 ```
 
 Design notes:
 
-- **The poll runs on the same timer as the Valkey health probe.** Both need the
-  database, and one extra `HGETALL` per interval is nothing next to the write path.
-  It also means the contract recovers by itself after an outage, with no restart.
-- **The hot path does not touch Valkey.** `normaliseBatch` receives the compiled
+- **The poll runs on its own `FW_SCHEMA_POLL_MS` timer,** independently of the
+  Valkey health probe, so a Valkey outage cannot freeze an operator's schema edit.
+  One one-row `SELECT` per interval is nothing next to the write path, and the
+  contract recovers by itself after a PostgreSQL outage, with no restart.
+- **The hot path does not touch PostgreSQL.** `normaliseBatch` receives the compiled
   contract (a `Set` of required fields, the severity `Set`, the field list), so the
   per-event cost is unchanged.
 - **A bad stored document is ignored, not applied.** Validation failure keeps the

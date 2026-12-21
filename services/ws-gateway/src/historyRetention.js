@@ -2,7 +2,7 @@
 /**
  * PostgreSQL history-retention configuration.
  *
- * Stored in history_settings (one row) and applied by the nightly CronJob.
+ * Stored in configuration.retention (one row) and applied by the nightly CronJob.
  */
 export const DEFAULT_HISTORY_RETENTION_DAYS = 365;
 const SECONDS_PER_DAY = 86400;

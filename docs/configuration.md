@@ -1,11 +1,16 @@
-# Configuration — data to columns
+# Configuration
 
-The first configuration page, reached from the left navigation rail. It maps each
-`EVT_*` key the ingress accepts onto the name shown in the GUI.
+The three configuration pages, reached from the left navigation rail:
+
+1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
+   shown in the GUI.
+2. **Ingest schema** — which `EVT_*` keys are accepted and which keys mint the
+   record identity.
+3. **Severity colours** — the shared badge/row palette.
 
 **Visibility is NOT here.** Which columns an operator sees is a per-browser setting,
 chosen from the **column picker** in the header (§10.1) and stored in
-`localStorage`. What a header is *called* is a team convention — two operators should
+`localStorage`. This page edits the shared column **names** only. What a header is *called* is a team convention — two operators should
 not disagree about that — while which columns an individual wants on screen is
 their own business. Storing the two together was the original mistake: one
 operator's rename silently changed everyone's visible set.
@@ -21,7 +26,7 @@ is the opposite of what a board is for, so the choice was not offered.
 
 | | |
 |---|---|
-| Storage | `config:columns`, a hash: field = `EVT_*` key, value = `{label, asColumn}` |
+| Storage | `config:columns`, a hash: field = `EVT_*` key, value = `{label}` (the validator still requires an `asColumn` boolean and the UI sends the default; stored labels are what the frontend `mergeColumns` applies) |
 | Lifetime | **no TTL** |
 | Who writes | the gateway (`op: setColumns`), after validating against the schema |
 | Who reads | the frontend, via `op: columns` on every connect |
@@ -67,10 +72,11 @@ mapping, but they are `locked`:
   text column — so this configuration has no control over them;
 - `locked` always comes from the DEFAULTS and is **never** taken from storage, so a
   stored `locked: false` cannot hide the severity badge;
-- the form disables both inputs and captions the row `always shown`.
+- the form disables both inputs and shows `always — the table renders it` in the
+  "Shown by" column.
 
-The form sends only the unlocked rows back. Sending a locked row would let the panel
-overwrite a flag it does not own.
+The form sends only the unlocked rows back (`pickEditable`). Sending a locked row
+would let the panel overwrite a flag it does not own.
 
 ## 5. Editing is local until Save
 
@@ -86,19 +92,18 @@ After a save the client re-renders from the **server's echo**, not from what it 
 the gateway merges the submission over the stored copy and replies with the result, so
 the form can never show a value the server rejected.
 
-## 6. What `asColumn` does today
+## 6. What is configurable and what renders
 
-| Key | Has a view field? | Renders as a column? |
+| Key | View field (`ENRICHED_FIELDS`) | Renders as a column? |
 |---|---|---|
-| `EVT_Device`, `EVT_Agent`, `EVT_AgentOwner`, `EVT_EventKey`, `EVT_Environment` | yes | **yes** — Open alerts, Live events and All events, with the configured label |
-| `EVT_Identifier`, `EVT_Details`, `EVT_URL` | no | stored, not yet rendered |
+| `EVT_Device`, `EVT_Agent`, `EVT_AgentOwner`, `EVT_EventKey`, `EVT_Environment` | yes | **yes** — with the configured label, when not hidden locally |
+| `EVT_Identifier`, `EVT_Details`, `EVT_URL` | yes (`identifier`, `details`, `url`) | **yes** — with the configured label, when not hidden locally |
 | `EVT_Severity`, `EVT_Summary` | always | always, locked |
 
-The bottom three have no `toViewEvent` accessor, so promoting one to a column is
-stored but has no visible effect. That is a deliberate limit rather than an oversight:
-adding a column means adding the field to the view shape, which is a code change, not
-a flag. `configuredColumns()` in `lib.js` is the single place that filter lives, so
-extending it is one edit.
+All eight unlocked keys have a `toViewEvent` accessor and are in `ENRICHED_FIELDS`,
+so `configuredColumns()` in `lib.js` can render each one. `EVT_Details` reads the
+decoded `payload.msgc`; Details and URL are clamped (`CLAMPED_COLUMNS`). Which of
+them a given operator sees is the per-browser column picker (§10.1), not this page.
 
 **Open alerts renders them too, from the alert's event.** It used to render only the
 fixed columns, so ticking a key here changed nothing — and the two tables disagreed
@@ -106,6 +111,10 @@ about whether the configuration was in effect. The values come off `alert.event`
 (the view event the rollup carries), because the alert itself only holds
 severity/first/last/count; `alert.event ?? alert` keeps a row readable while the event
 is still in flight.
+
+A key added through **Ingest schema** also appears on this page (§10.1.1) and can be
+renamed; operator-added keys have no `ENRICHED_FIELDS` entry, so renaming one is
+stored but it does not render as a column until the client's mapping is extended.
 
 ## 7. Unhiding is not "hidden from Information"
 
@@ -128,6 +137,12 @@ access control: everything is visible to anyone who can open the board.
 non-boolean `asColumn` rejects the entire frame and names the problem. A
 half-applied configuration would leave the form showing one thing and the tables
 another, which is worse than a refusal.
+
+Known keys are `COLUMN_KEYS`; in addition any `EVT_[A-Za-z0-9_]{1,61}` name is
+accepted, so a key an operator added in Ingest schema can be renamed here
+(§10.1.1). Labels are collapsed to single spaces and capped at `MAX_LABEL_LEN`
+(40). The originator gets the authoritative merged result, and every other pod's
+clients receive `{"op":"columns",…}` on `fw:ch:alerts`.
 
 A successful write is broadcast on `fw:ch:alerts` as `{"kind":"columns"}`, so every
 open board updates without a reload. The writing pod skips its own echo, for the same
@@ -278,7 +293,7 @@ same reason ack and close do.
 
 | Failure | Effect |
 |---|---|
-| `op: ingestSchema` read fails | answers `source: "file"` — the ingress is running the file contract, so this is the truth, not a fallback |
+| `op: ingestSchema` read fails | answers `source: "file"` with `schema: null` — the client renders its own copy of the file contract, and the ingress is running that same default |
 | stored document is not JSON | same answer; the ingress logs it and keeps its previous contract |
 | `setIngestSchema` write fails | `ingest_schema_failed`; the form keeps its draft |
 | broadcast fails | the write is durable and the ingress picks it up on its next poll; other pods' clients keep the old copy |
@@ -293,7 +308,7 @@ listing every unlocked ingest key with a checkbox.
 |---|---|
 | Storage | `localStorage['fw:hiddenColumns']`, a JSON array of **hidden** keys |
 | Scope | one browser — never broadcast, never in Valkey |
-| Default | Severity, Summary and **Event Key** visible; everything else hidden |
+| Default | Severity, Summary and **Event Key** visible; every other unlocked key hidden |
 
 **Hidden, not shown.** The stored set is the complement, because that is the smaller
 one and it degrades correctly: a key added to the ingest schema later arrives
@@ -313,7 +328,8 @@ useful.
 
 **Renames come from here, visibility does not.** The picker reads `config:columns`
 for the labels, so a renamed header shows the operator's name in the menu. It writes
-only to `localStorage`.
+only to `localStorage`. The menu also offers **Reset to defaults**, which restores
+`defaultHidden()`.
 
 ### 10.1.1 Operator-added keys
 
@@ -327,6 +343,10 @@ The gateway accepts those names too. Its allowlist was `COLUMN_KEYS` exactly, so
 rejected what the form was happy to send; it now also accepts `EVT_[A-Za-z0-9_]{1,61}`
 — the same shape the ingest contract enforces for an added key, so a name that could
 not be an ingest key still cannot be stored as a column name.
+
+Note the asymmetry: the page can rename an operator-added key, and the gateway stores
+it, but `configuredColumns()` walks the client's `ENRICHED_FIELDS`, so an added key
+has no column to render yet. Extending that mapping is a code change.
 
 
 ## 11. Severity colours
@@ -343,7 +363,7 @@ producer values each row covers).
 | Lifetime | **no TTL** |
 | Who writes | the gateway (`op: setSeverityColors`), after validating every colour |
 | Who reads | the frontend, via `op: severityColors` on every connect; broadcast on change |
-| Defaults | the CSS tokens in `build.js` (`#000`, `#dc2626`, `#f59e0b`, `#16a34a`, `#15803d`) |
+| Defaults | the CSS tokens in `build.js` / `SEVERITY_COLOR_DEFAULTS` (`#000000`, `#dc2626`, `#f59e0b`, `#16a34a`, `#15803d`) |
 
 **Global, like Data to columns.** A per-browser palette would mean two operators
 looking at one incident with different colours, so the choice is shared and
@@ -360,9 +380,10 @@ broadcast on save.
 ```
 
 `setSeverityColors` rejects the whole frame on an unknown severity or an invalid
-hex colour. A changed severity emits CSS custom properties
-(`--sev-<key>-bg/fg`, `--row-<key>`, `--row-<key>-fg`, `--bar-<key>`) on the app
-root; an unchanged severity is not emitted, so an untouched install keeps the
-light/dark CSS exactly as before. The row tint is derived by blending the chosen
+hex colour (3- or 6-digit, expanded to 6 lowercase). A changed severity emits CSS
+custom properties (`--sev-<key>-bg/fg`, `--row-<key>`, `--row-<key>-fg`,
+`--bar-<key>`) on the app root (`severityPaletteVars` in `lib.js`); an unchanged
+severity is not emitted, so an untouched install keeps the light/dark CSS exactly
+as before. The row tint is derived by blending the chosen
 colour over the theme background, and the text colour is picked by luminance, so
 badge, row tint and the coloured left bar cannot disagree.

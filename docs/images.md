@@ -94,9 +94,10 @@ the workflow still read as though it did.
 
 ### 1.2 What the environment binding does
 
-All six workflows run in the `prod` GitHub Environment. For `deploy.yaml` that is
-load-bearing: it supplies the namespace, kubeconfig, and Valkey/ingress
-credentials (§9).
+The five image workflows and `deploy.yaml` (six workflows) bind to the `prod`
+GitHub Environment. For `deploy.yaml` that is load-bearing: it supplies the
+namespace, kubeconfig, and Valkey/ingress credentials (§9). The separate weekly
+`purge-image-versions.yaml` does not use an Environment.
 
 For the five image workflows it changes **nothing about the image path**. The
 image is hard-coded:
@@ -218,6 +219,7 @@ built.
 ```yaml
 - run: npm run build
 - run: test -f dist/index.html || { echo "dist/index.html missing"; exit 1; }
+- run: ls dist/app.*.css >/dev/null || { echo "dist/app.<hash>.css missing"; exit 1; }
 ```
 
 The explicit `test -f` is deliberate: if the build ever changes its output directory, the failure should name the missing file rather than surfacing as a confusing `COPY failed` from BuildKit.
@@ -226,7 +228,7 @@ It is done in the workflow rather than the Dockerfile to keep the shipped image 
 
 ## 3. Concurrency
 
-Each workflow has its own group (`image-<service>-<ref>`) with
+Each workflow has its own group (`image-<service>`) with
 `cancel-in-progress: true`. A shared group would make the worker build cancel the
 frontend build. `deploy.yaml` uses `deploy-fire-watch` with
 `cancel-in-progress: false`, because two interleaved applies would leave a cluster

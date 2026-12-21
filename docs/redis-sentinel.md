@@ -1,10 +1,10 @@
-# Redis Sentinel
+# Valkey Sentinel
 
 Purpose: provide master discovery and failover for Valkey without the Valkey operator.
 
 ## 1. Why Sentinel at all
 
-Valkey provides a primary-replica data plane but no control plane: it will not detect that the master died, will not promote a replica, and will not tell clients where the new master is. The Valkey operator normally fills that gap; it is off the table. Redis Sentinel is the standard, battle-tested substitute and speaks plain RESP, so it works against Valkey unchanged.
+Valkey provides a primary-replica data plane but no control plane: it will not detect that the master died, will not promote a replica, and will not tell clients where the new master is. The Valkey operator normally fills that gap; it is off the table. Sentinel is the standard, battle-tested substitute and speaks plain RESP, so it works against Valkey unchanged. The manifests run Valkey's own Sentinel (`valkey-sentinel` from the `valkey/valkey` image), not the legacy `redis-sentinel` binary; the protocol and the file name `redis-sentinel.md` are kept for continuity.
 
 | Feature needed | Valkey server | Sentinel |
 |---|---|---|
@@ -18,9 +18,9 @@ Valkey provides a primary-replica data plane but no control plane: it will not d
 
 | Item | Value |
 |---|---|
-| Image | `docker.io/library/redis:7.4` (Sentinel mode; pin a digest) |
+| Image | `docker.io/valkey/valkey:8.1` (runs `valkey-sentinel`; pin a digest for production) |
 | Kind | `StatefulSet`, 3 replicas, `podManagementPolicy: OrderedReady` |
-| Command | `redis-sentinel /data/sentinel.conf` |
+| Command | `valkey-sentinel /data/sentinel.conf` |
 | Service | `sentinel-headless` — `clusterIP: None` |
 | Port | 26379 |
 | Storage | **1Gi PVC per pod** — `sentinel.conf` must persist ([§3.2](../docs/fault-tolerance.md)) |
@@ -38,7 +38,7 @@ dir /data
 sentinel resolve-hostnames yes
 sentinel announce-hostnames yes
 sentinel monitor fire-watch-valkey valkey-0.valkey-headless.fire-watch.svc.cluster.local 6379 2
-sentinel auth-pass fire-watch-valkey ${VALKEY_PASSWORD}
+sentinel auth-pass fire-watch-valkey __VALKEY_PASSWORD__   # ConfigMap template, substituted by the init container
 sentinel down-after-milliseconds fire-watch-valkey 5000
 sentinel failover-timeout fire-watch-valkey 60000
 sentinel parallel-syncs fire-watch-valkey 1
@@ -74,14 +74,14 @@ Both are closed by one small controller, `sentinel-bridge` — a Deployment with
 loop every 5s:
   master := SENTINEL get-master-addr-by-name fire-watch-valkey
   role   := sentinel report of each pod (SENTINEL replicas fire-watch-valkey)
-  patch Service/valkey selector -> pod of master   (by resolving pod DNS -> endpoint)
+  rewrite Endpoints/valkey -> the master pod only (or to zero addresses if the guard trips)
   for each replica: if its reported master != master -> REPLICAOF master 6379
-  if master pod is not reachable        -> SENTINEL failover fire-watch-valkey
+  optional (FW_ENABLE_FAILOVER_REQUEST=false by default): if master is unreachable and Sentinel is not handling it, request a failover
 ```
 
 Why a controller and not `--replicaof` in the manifest: a hard-coded `--replicaof valkey-0` makes every pod boot believing it is subordinate to `-0`. After a failover that is wrong, and the pod would wipe its data and full-sync from a demoted node.
 
-Alternative considered and rejected: giving each pod a startup script that asks Sentinel for the master. It works, but only at boot — it cannot fix the Service selector, and it re-introduces an ordering dependency on Sentinel readiness.
+Alternative considered and rejected: giving each pod a startup script that asks Sentinel for the master. It works, but only at boot — it cannot fix `Endpoints/valkey`, and it re-introduces an ordering dependency on Sentinel readiness.
 
 ### 4.1 Two lease defects that made leadership impossible
 
@@ -157,18 +157,18 @@ in every version that accepts it.
 
 ## 5. Client behaviour
 
-http-ingress, workers and gateways connect through a Sentinel-aware client:
+http-ingress, workers and the gateway resolve the master through Sentinel at startup and on reconnect:
 
 | Language | Library | Mechanism |
 |---|---|---|
-| Node.js | `ioredis` | `new Redis({ sentinels: [...], name: 'fire-watch-valkey' })` |
+| Node.js (all services) | `ioredis` | open a short-lived connection to each Sentinel in turn and send `SENTINEL get-master-addr-by-name fire-watch-valkey`, then connect to the returned master with a plain client; re-resolve on `READONLY` / connection loss |
 | Go (if used) | `go-redis` | `redis.NewFailoverClient` |
 | Python (if used) | `redis-py` | `redis.sentinel.Sentinel(...).master_for(...)` |
 
 Hard rules:
 
 - **Never** use `valkey-0.valkey-headless...` or any pod IP as a connection target in application code.
-- Use Sentinel-aware clients, or the `valkey` Service (whose selector the bridge keeps correct). Sentinel-aware is preferred: it survives the up-to-5s window where the Service still points at the old master.
+- Use Sentinel resolution, or the `valkey` Service (whose Endpoints the bridge keeps correct). Sentinel resolution is preferred: it survives the up-to-5s window where `Endpoints/valkey` still points at the old master.
 - Enable `retry_strategy` / reconnect with exponential backoff; a failover causes at most a few seconds of `READONLY` or connection errors.
 
 ## 6. Split-brain walkthrough
@@ -266,5 +266,5 @@ kubectl -n fire-watch get endpoints valkey   # must list exactly the master pod 
 # forced failover rehearsal
 kubectl -n fire-watch exec sentinel-0 -- valkey-cli -p 26379 SENTINEL failover fire-watch-valkey
 kubectl -n fire-watch exec sentinel-0 -- valkey-cli -p 26379 SENTINEL get-master-addr-by-name fire-watch-valkey
-# expect: a different pod IP within ~10s; Service selector follows within 5s
+# expect: a different pod IP within ~10s; Endpoints/valkey follows within 5s
 ```

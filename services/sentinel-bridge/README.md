@@ -4,7 +4,7 @@ The control plane Valkey does not have.
 
 Valkey gives you a primary-replica data plane and nothing else: it will not
 detect that the master died, will not promote a replica, and will not tell
-clients where the new master is. Redis Sentinel decides *who the master should
+clients where the new master is. Valkey Sentinel decides *who the master should
 be*. This service makes Kubernetes agree with that decision.
 
 Specified by [docs/redis-sentinel.md](../../docs/redis-sentinel.md) §4 and
@@ -57,6 +57,7 @@ free.
 | `FW_VALKEY_SERVICE` | *required* | Service whose Endpoints it owns |
 | `FW_VALKEY_STATEFULSET` | `valkey` | pod label selector value |
 | `FW_VALKEY_PORT` | `6379` | data port |
+| `FW_VALKEY_HEADLESS` | `valkey-headless` | headless Service used to resolve pod names |
 | `VALKEY_PASSWORD` | *required* | from Secret |
 | `FW_WRITE_GUARD_MIN_REPLICAS` | `1` | below this, withhold the endpoint |
 | `FW_WRITABLE_LABEL` | `fire-watch.io/writable` | label set on each pod |

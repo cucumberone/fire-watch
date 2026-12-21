@@ -17,7 +17,6 @@ fact about the individual arrivals:
 | how bad is it now? | yes | no (it has no state) |
 | how many times did it fire in total? | yes (`count`) | yes, by counting rows |
 | **when** did it fire? | only the last time | **every time** |
-| was this stream entry delivered twice? | no — the duplicate never reaches the record | **yes**, as two rows |
 | what did the source send at 02:14? | only if nothing arrived after | **yes** |
 | how many arrivals in this hour? | no | **yes** |
 
@@ -37,8 +36,11 @@ idx:history         zset  <deliveryId> -> arrival timestamp (brokerTs)
 It is not derived from the message id and not scoped to the condition. Three
 consequences, all required:
 
-- two deliveries of the SAME message (a redelivery) are two rows, because two
-  entries are two ids — which is the whole reason the fork happens before dedup;
+- a true redelivery of the SAME stream entry reuses the same entry id, so the
+  `hist:` hash is rewritten in place — the audit trail records one row per unique
+  stream entry, not one per processing attempt; a duplicate delivery to a new
+  entry (producer re-send, nginx re-POST) gets a new entry id and therefore its own
+  row;
 - a condition that fires 400 times keeps 400 rows instead of overwriting itself
   down to one;
 - the id is the value the record stores as `lastId`, so an audit row is reachable
@@ -102,7 +104,7 @@ it. Consequences, all intended:
 | | |
 |---|---|
 | every accepted message produces exactly one row | including the ones the fold will reject |
-| a delivery never overwrites another | the id is the stream entry id, unique per entry |
+| a delivery never overwrites a DIFFERENT entry | the id is the stream entry id, unique per entry |
 | the write still precedes the `XACK`+`XDEL` | a crash after processing but before recording would leave a hole in the log |
 
 It is one `MULTI` of `HSET` + `PEXPIRE` + `ZADD`, so the row and its index member
@@ -115,8 +117,8 @@ them would leave an index member with no hash behind it, rendering as an empty r
 One thing: the row and the record are no longer written in the same atomic step, so
 a crash between them leaves a recorded delivery whose record was never updated. That
 is the correct trade — a gap in the log is worse than a gap in the cache, and the
-entry is still pending, so it is delivered again (producing a second audit row, which is
-accurate).
+entry is still pending, so it is delivered again (rewriting the same `hist:` row with the
+same entry id, which is accurate).
 
 ## 3.2 The one row the worker cannot write: an operator DELETE
 
@@ -124,11 +126,11 @@ accurate).
 (§3). A **delete** is the exception, and it has to be.
 
 Deleting removes the record and every index member it appears in
-([acknowledge.md](acknowledge.md) §8.2). There is no delivery left for the worker to
+([acknowledge.md](acknowledge.md) §10). There is no delivery left for the worker to
 see — the event never enters the pipeline at all — so the trail would have a hole
 exactly where a human made an irreversible decision.
 
-So the gateway writes that row itself, via `appendHistory()`, **before** it deletes:
+So the gateway writes that row itself, via `appendHistory()` / `appendHistories()`, **before** it deletes. Its delivery id is `delete-<key>-<nowMs>`, so each delete gets its own audit row even when the record key repeats later.
 
 | | |
 |---|---|
@@ -175,13 +177,18 @@ would promise rows that cannot exist.
 
 ## 5. The tab
 
-`History` is the fourth tab, read-only, newest first.
+`History` is the fifth tab (after Open alerts, Live events, All events and Event Storm), read-only, newest first.
 
 | Column | Note |
 |---|---|
 | Severity | the arrival's own severity, coloured the same way as everywhere else (`colourSeverity`) |
 | **Received** | the arrival timestamp (`brokerTs`, from the stream entry ID) — when *we* saw it, not when the source claims it fired |
 | **Summary**, **Key** | the arrival's summary, and the condition it belongs to (`Key` carries the producer message id as a tooltip) |
+
+The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`3d`), a Severity
+filter, a Show page-size picker (50/100/200) and a Refresh button. Right-clicking a
+row opens the inspector (Information and Journal); there is no selection or bulk
+action.
 
 No State column and no Count: an arrival has no state, and a per-arrival count
 would be a constant 1. No Result column either — see §2.1.
@@ -251,15 +258,11 @@ query. `total` still reports the whole window, so the notice can say
 {"op":"history","events":[ … ],"total":128,"range":"24h","truncated":false,"sinceMs":…}
 ```
 
-`total` is a `ZCOUNT` over the same window, so the badge reports the window rather
-than the page. Same rule as `allEvents`, and for the same reason: deriving a badge
-from fetched rows makes it read 0 before the tab is opened.
-
-`key` is applied server-side (after the bounded read, since the index is scored by
-arrival time and a prefix filter would be a full range walk per request). It is
-applied server-side so `total` and `truncated` describe the SAME set the table
-shows — filtering a page in the client would let the badge say 3 while the table
-held 3 of 40.
+`total` is a `ZCOUNT` over the same window. With `key` set, the gateway filters
+the fetched page and reports `total` as that page's matching count — `key` is
+applied after the bounded read, because the index is scored by arrival time and
+`key` is a hash field, so a true server-side prefix walk would read the whole
+window. In that mode `total` describes the returned page, not the whole window.
 
 ## 6. What it does NOT do
 
@@ -269,8 +272,9 @@ held 3 of 40.
 - **no ordering guarantee beyond the timestamp** — `brokerTs` comes from the
   stream entry ID (millisecond part only), so two arrivals in the same millisecond sort by zset member, which is
   arbitrary. They are the same instant; nothing downstream depends on their order.
-- **no dedup at all** — a redelivery is a SECOND ROW, and that is deliberate. The
-  trail records what the stream handed us; whether the fold counted it is a
-  different question, answered by the condition's `count`.
+- **no dedup across distinct entries** — every stream entry gets a row; whether
+  the fold counted it is a different question, answered by the condition's `count`.
+  A transport redelivery of the same entry rewrites the same row (same entry id),
+  so the trail does not claim the fold saw it twice.
 - **not part of the resize/selection machinery** — no selection, no bulk actions.
   An audit row is a fact, not a target.

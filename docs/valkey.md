@@ -5,23 +5,23 @@ only, no operator. It holds the records, their indexes, the `hist:` trail, the j
 and the ingest stream `fw:stream:ingest` that http-ingress appends to and workers
 consume (§2.4).
 
-This replaces Valkey. The reasons are collected in §1; the important ones are
+This replaces the earlier datastore (Dragonfly). The reasons are collected in §1; the important ones are
 that Valkey **implements AOF** (so the durability requirement is finally satisfiable
 as written) and **has `min-replicas-to-write`** (so split-brain protection can be
 enforced by the engine, not only by routing).
 
 ---
 
-## 1. Why Valkey and not Valkey
+## 1. Why Valkey and not Dragonfly
 
-| Requirement (AGENTS.md) | Valkey | Valkey |
+| Requirement (AGENTS.md) | Dragonfly | Valkey |
 |---|---|---|
-| AOF, rotated at 32 MB | **not implemented** — snapshots only | `appendonly yes` + `auto-aof-rewrite-min-size 32mb` |
+| AOF, rotated at 32 MB | **not implemented** — snapshots only | `appendonly yes` + `aof-rewrite` sidecar enforcing 32 MB growth (`auto-aof-rewrite-percentage 0` disables the engine trigger) |
 | "always find replicas before accepting writes" (split-brain protection) | no equivalent flag; had to be enforced by emptying a Service endpoint | `min-replicas-to-write 1` (§3.1, §5) |
 | 3 replicas, no operator | yes | yes |
 | RESP compatibility with Sentinel and every client | yes | yes |
 
-The Valkey design worked, but two of its most important guarantees were
+The Dragonfly design worked, but two of its most important guarantees were
 approximations:
 
 - **Durability** came from an audit queue in the former message broker, because the datastore could not
@@ -39,9 +39,9 @@ approximations:
 
 The most consequential change is not the server, it is the key shape.
 
-| Before (Valkey) | Now (Valkey) |
+| Before (Dragonfly) | Now (Valkey) |
 |---|---|
-| `event:<event-id>` — one key per DELIVERY | `event:<32 hex>` — one key per CONDITION |
+| `fw:evt:<event-id>` + `fw:alert:<source>:<type>` — one key per DELIVERY plus a rollup | `event:<32 hex>` — one key per CONDITION |
 | `event:<source>:<type>` — the rollup, separately keyed | the same hash holds the rollup |
 | `event:<fingerprint>` — a third key to detect content duplicates | **gone**: the key IS the fingerprint |
 
@@ -92,9 +92,11 @@ hist:<deliveryId>   hash  ONE delivery, immutable, no state
 idx:history         zset  <deliveryId> -> stream entry timestamp (brokerTs)
 ```
 
-The id is a per-delivery UUID, and the CONDITION key travels inside the hash — so a
-condition that fires 400 times keeps 400 rows rather than overwriting one, and a
-redelivery is two rows rather than one.
+The id is the stream entry id, and the CONDITION key travels inside the hash — so a
+condition that fires 400 times keeps 400 rows rather than overwriting one. A
+worker redelivery of the same stream entry keeps the same entry id and therefore
+overwrites the same `hist:` row; a producer re-send or nginx re-POST is a new entry
+and a new row.
 
 Both expire on `FW_HISTORY_TTL`, and the index is pruned on that cutoff — not the
 record's — so three days of members cannot outlive the hashes behind them.
@@ -170,10 +172,10 @@ Rules:
 
 | Item | Value |
 |---|---|
-| Image | `docker.io/valkey/valkey:8.1` — pin a digest before committing |
+| Image | `docker.io/valkey/valkey:8.1` — pin a digest for production |
 | Kind | `StatefulSet`, 3 replicas, `podManagementPolicy: OrderedReady` |
 | Service (headless) | `valkey-headless` — `clusterIP: None`, stable per-pod DNS |
-| Service (client) | `valkey` — ClusterIP, **selector managed by Sentinel**, see [redis-sentinel.md](redis-sentinel.md) |
+| Service (client) | `valkey` — ClusterIP, **no selector**; `Endpoints/valkey` is maintained by `sentinel-bridge`, see [redis-sentinel.md](redis-sentinel.md) |
 | Port | 6379 client + replication |
 | Data | `data` volumeClaimTemplate, **64Gi** ([sizing.md](sizing.md) §3.5) |
 | Roles at bootstrap | `valkey-0` master, `-1` and `-2` replicas |
@@ -186,12 +188,12 @@ through `redis_exporter` (§7).
 
 ### 3.1 Writes: `min-replicas-to-write 1` + `WAIT 1`
 
-| Setting | Production | Lab |
-|---|---|---|
-| `min-replicas-to-write` | **1** | 0 |
-| `min-replicas-max-lag` | 10 | 10 |
-| `FW_WRITE_GUARD_MIN_REPLICAS` (sentinel-bridge) | 1 — must equal `min-replicas-to-write` | 0 |
-| `FW_WAIT_REPLICAS` (http-ingress, ws-gateway) | 1 | 0 |
+| Setting | Value |
+|---|---|
+| `min-replicas-to-write` | **1** |
+| `min-replicas-max-lag` | 10 |
+| `FW_WRITE_GUARD_MIN_REPLICAS` (sentinel-bridge) | 1 — must equal `min-replicas-to-write` |
+| `FW_WAIT_REPLICAS` (http-ingress, ws-gateway) | 1 |
 
 - The master refuses every write with `NOREPLICAS` while it sees **no** replica
   that acknowledged within 10 s. An isolated master therefore cannot accept writes.
@@ -266,7 +268,7 @@ So the configuration reads:
 | `auto-aof-rewrite-min-size` | `32mb` | states the threshold in one place |
 | `auto-aof-rewrite-percentage` | **`0`** | engine trigger OFF, so it cannot fight the sidecar |
 | `FW_AOF_REWRITE_BYTES` (sidecar) | `33554432` | the enforced threshold: 32 MiB |
-| `FW_AOF_CHECK_INTERVAL` (sidecar) | `60` | how often growth is measured |
+| `FW_AOF_CHECK_INTERVAL` (sidecar) | `60` (manifest sets `300`) | how often growth is measured |
 
 ### 4.2.1 The sidecar measures GROWTH, not size
 
@@ -314,7 +316,7 @@ hourly sidecar), and it was made because the requirement names a size.
 
 The AOF closes the "up to one hour" window that snapshots left.
 
-### 4.4 What is still true from the Valkey design
+### 4.4 What is still true from the Dragonfly design
 
 - **`maxmemory-policy noeviction` is mandatory.** Any other policy silently deletes
   live events — and ingest stream entries — at `maxmemory`, breaking the 7-day
@@ -379,7 +381,7 @@ The gate is still worth having alongside the engine flag because it also stops
 **reads** of stale data from a minority master, which `min-replicas-to-write` does
 not.
 
-Accepted limitation, unchanged from the Valkey design: this is a **routing** gate.
+Accepted limitation, unchanged from the Dragonfly design: this is a **routing** gate.
 A client that bypasses the Service and talks to a pod IP can still attempt a write —
 and will be refused by the engine if the master sees no replica. Ingress, workers and gateways
 are forbidden from using pod IPs, enforced by review, since K8s cannot enforce it.
@@ -457,7 +459,7 @@ they answer different questions and one cannot be asked through the other:
 A Sentinel-mode scrape never issues `INFO` against the data node, so it has no
 `used_memory`, no `evicted_keys` and no `connected_slaves`. Rules built on those would
 have been permanently silent — the same class of defect as the Valkey metric names
-that did not exist ([monitoring.md](monitoring.md) §3).
+that did not exist ([monitoring.md](monitoring.md) §2).
 
 Alerts are in [`k8s/base/60-monitoring.yaml`](../k8s/base/60-monitoring.yaml):
 

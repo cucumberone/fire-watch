@@ -22,7 +22,7 @@ This repo sets up an event server.
 - **Workers:** 3 replicas reading `fw:stream:ingest` with `XREADGROUP` (group `workers`), running the same validate → compress → history → fold logic, and removing an entry with `XACK` + `XDEL` (one MULTI) only after Valkey confirmed the write. Failed entries stay pending and are retried; a dead worker's entries are taken over with `XAUTOCLAIM`; unprocessable ones go to `fw:stream:dlq`.
 - **Probes:** if you see the need for readiness probes, create them and handle them.
 - **Valkey persistence:** use the AOF feature, but refresh that file with a new one from what's left in Valkey once it reaches 32 MB. This is to make restart and reread fast. Implemented as `appendonly yes` + `appendfsync everysec`, with rotation at 32 MB of AOF growth enforced by the `aof-rewriter` sidecar (the engine has no "N bytes of growth" setting, and `auto-aof-rewrite-percentage 0` disables its own trigger rather than relaxing it).
-- **Redis Sentinels:** needed for the workers, I think.
+- **Sentinel:** Valkey Sentinel (`valkey-sentinel`, 3 pods, quorum 2) plus `sentinel-bridge` for role application and the Service endpoint; see [docs/redis-sentinel.md](docs/redis-sentinel.md).
 - **Sizing:** 1 000 events/min sustained (500/s storm peaks), 7-day retention — see [docs/sizing.md](docs/sizing.md), which shows this needs ~52 GiB limit per Valkey pod.
 
 ## Plan
@@ -36,19 +36,19 @@ This repo sets up an event server.
 - [Event Schema](docs/event-schema.md) — the producer contract (`EVT_*`), severity mapping, validation rules
 - [Fault Tolerance Audit](docs/fault-tolerance.md) — per-component H/A and split-brain verification, 9 defects found and fixed
 - [Event Lifecycle](docs/event-lifecycle.md) — severities, close semantics, stream-entry-ID ordering, content-keyed dedup, redelivery safety
-- [Acknowledgement](docs/acknowledge.md) — operator ack, the one gateway write, cleared on re-fire
+- [Acknowledgement](docs/acknowledge.md) — operator ack, close, batch delete; the one destructive exception
 - [Operator Journal](docs/journal.md) — right-click notes per incident, append-only, signed
 - [Payload & Compression](docs/payload-and-compression.md) — `msg` / `msgc`, gzip at the worker, `DecompressionStream` in the browser
 - [Valkey](docs/valkey.md) — master + 2 replicas, `min-replicas-to-write 1`, AOF on every pod, the ingest stream, the `event:<key>` record model, the Lua fold, sizing
-- [Redis Sentinel](docs/redis-sentinel.md) — failover, `sentinel-bridge`, split-brain walkthrough
+- [Valkey Sentinel](docs/redis-sentinel.md) — failover, `sentinel-bridge`, split-brain walkthrough
 - [Persistence & Durability](docs/persistence-and-durability.md) — how "no data loss" is met (**read §3**)
 - [Configuration](docs/configuration.md) — the left nav and its three pages: Data to columns (global mapping of `EVT_*` keys to column names, `config:columns`, locked core columns), Ingest schema (`input-schema`, operator-added keys, the identifier hash that becomes the record key) and Severity colours (`config:severity-colors`, shared badge/row palette)
-- [History](docs/history.md) — the per-delivery audit trail: `hist:` + `idx:history`, 3-day retention, why it is written inside the fold, `op: history`, the History tab
+- [History](docs/history.md) — the per-delivery audit trail: `hist:` + `idx:history`, 3-day retention, why it is written before the fold, `op: history`, the History tab
 - [Workers](docs/workers.md) — consumer group, write then XACK+XDEL, retry, XAUTOCLAIM, DLQ stream, idempotency
 - [WebSocket Server](docs/websocket-server.md) — stateless gateway, subscription protocol, windowed event queries, HPA
-- [Frontend](docs/frontend.md) — static React + MUI app, two Routes, CSP
+- [Frontend](docs/frontend.md) — static React + MUI app, two Routes, five board tabs (Open alerts, Live events, All events, Event Storm, History), CSP
 - [Networking](docs/networking.md) — Services, Routes, ports, why NetworkPolicies are omitted
-- [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, the 202 contract, `XADD` + `WAIT`
+- [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, the 202 contract, `XADD` + `WAIT`, per-(device, eventKey) storm shedding
 - [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before
 - [Kustomize](docs/kustomize.md) — base + the `ghcr` image overlay
 - [Images](docs/images.md) — GitHub Actions build/push to GHCR on a path-filtered `push` to `main` (plus manual dispatch), tag derivation, pull secret, pinning, weekly version purge, repo variables vs secrets for deploy

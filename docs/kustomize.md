@@ -48,7 +48,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: fire-watch
 resources:
-  - 00-namespace.yaml
   - 01-pdb.yaml
   - 20-valkey-config.yaml
   - 20-event-fold-config.yaml
@@ -67,12 +66,12 @@ resources:
 
 Rules the base follows that overlays must **not** silently break:
 
-- required pod anti-affinity on all 7 workloads
-- a PDB for every workload
-- pinned image digests
+- required pod anti-affinity on every multi-replica workload (all core components plus `valkey-exporter`; `redis-exporter` is single-replica)
+- a PDB for each of the 7 core workloads (exporters deliberately have none)
 - explicit `resources` on every container
 - probes on every container
 - `runAsNonRoot`, `allowPrivilegeEscalation: false`
+- image references are pinned digests in production; the base currently uses tags (`:latest` for the five service images in the internal registry, `valkey/valkey:8.1`, `redis_exporter:v1.66.0`)
 
 ## 3. Rules for overlay authors
 
@@ -80,4 +79,4 @@ Rules the base follows that overlays must **not** silently break:
 2. **A dropped argument is a dropped invariant.** Because Kustomize replaces lists, every `args` patch must be written out in full and diffed against the base.
 3. **Every overlay must render.** `kubectl kustomize <overlay>` is part of review; a broken overlay is not a documentation gap, it is a broken deliverable.
 4. **Deleting resources is explicit.** PDBs are removed with `$patch: delete`, never by omitting the file from `resources` — omitting it would also silently drop it from every future overlay.
-5. **`imagePullPolicy` lives in the base, not in an overlay.** All five GHCR Deployments set `Always`, because the overlays use the mutable tag `latest` and `IfNotPresent` would silently keep running a stale cached image after a rebuild ([images.md](images.md) §7.1). Overlays change `newTag`; they must not weaken the pull policy while the tag stays mutable. Once an environment pins an immutable tag, `IfNotPresent` becomes correct — that change belongs in the base with the rest of the invariant, deliberately.
+5. **`imagePullPolicy` lives in the base, not in an overlay.** The five service Deployments (`sentinel-bridge`, `http-ingress`, `worker`, `ws-gateway`, `frontend`) set `Always` in the base, because the tags are mutable and `IfNotPresent` would silently keep running a stale cached image after a rebuild ([images.md](images.md) §7.1). `valkey`, `sentinel` and the exporters use `IfNotPresent` with immutable-ish upstream tags. Overlays change `newTag`; they must not weaken the pull policy while the tag stays mutable. Once an environment pins an immutable tag or digest, `IfNotPresent` becomes correct — that change belongs in the base with the rest of the invariant, deliberately.

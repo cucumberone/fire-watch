@@ -60,13 +60,13 @@ partial accept would leave the producer unable to tell which events landed.
 
 | Field | Required | Becomes | Notes |
 |---|---|---|---|
-| `EVT_Device` | **yes** | `source` | Half of the alert identity |
-| `EVT_EventKey` | **yes** | `type` | The other half |
+| `EVT_Device` | **yes** | `source` | Part of the default record key, and of the storm-protection `(device, eventKey)` pair |
+| `EVT_EventKey` | **yes** | `type` | Filterable event key and the second half of the storm pair; **not** part of the default record key |
 | `EVT_Severity` | **yes** | `severity` | Mapped, see §3 |
-| `EVT_Summary` | **yes** | `payload.msg` | The single line in the alert table |
+| `EVT_Summary` | **yes** | `payload.msg` | The single line in the alert table; part of the default record key |
 | `EVT_Agent` | **yes** | `payload.EVT_Agent` | The tool that shipped it |
 | `EVT_AgentOwner` | **yes** | `payload.EVT_AgentOwner` | The group owning that tool |
-| `EVT_Identifier` | no | `id` | Generated when blank |
+| `EVT_Identifier` | no | `id` | Generated when blank; with an identifier-key policy selected it also mints the record key (§2.2) |
 | `EVT_Details` | no | `payload.msgc` | The expandable body; gzipped when large |
 | `EVT_Environment` | no | `payload.EVT_Environment` | Shown in the UI |
 | `EVT_URL` | no | `payload.EVT_URL` | Deep link, shown in the UI |
@@ -75,23 +75,40 @@ partial accept would leave the producer unable to tell which events landed.
 fields; they are preserved in the payload and visible in the inspector, but nothing
 downstream interprets them.
 
-### 2.1 The alert identity is `EVT_Device:EVT_EventKey`
+### 2.1 The record identity is the CONDITION key
 
-An alert is the aggregate an operator watches, and this pair is what it is grouped
-on. Two events with the same device and event key are **the same alert** — the
-second one moves *Last occurrence* and increments *Count* rather than creating a
-row.
+One record per condition lives at `event:<sha256(EVT_Device + 0x1f + EVT_Summary)[0:32]>`.
+Two events with the same device and summary are **the same record** — the second
+one moves *Last occurrence* and increments *Count* rather than creating a new row.
 
-`EVT_Agent` is deliberately **not** part of the identity: one device's problem
-reported by both Prometheus and Zabbix is one problem, not two.
+`EVT_EventKey` is **not** part of that key. It becomes the record's `type` and is
+shown/filtered on, but two different event keys with identical wording on the same
+device collapse onto one row ([valkey.md](valkey.md) §2). `EVT_Agent` is likewise
+not part of the identity: one device's problem reported by both Prometheus and
+Zabbix is one problem, not two.
+
+An operator can change the identity rule from Configuration → Ingest schema by
+selecting identifier keys; when `EVT_Identifier` is blank and a selection exists,
+the ingress hashes those values instead and carries the result as the envelope's
+`key` ([configuration.md](configuration.md) §10.5).
+
+Storm protection uses a separate pair: `(EVT_Device, EVT_EventKey)`. `EVT_EventKey`
+is unique per device rather than globally, so one noisy device/key combination is
+shed at the ingress without affecting another device using the same key
+([http-ingress.md](http-ingress.md) §5.1).
 
 ### 2.2 `EVT_Identifier` is not what deduplicates
 
-It becomes the event id, which governs **redelivery** — the same message arriving
-twice. It does **not** govern duplicates in the operator's sense: a producer that
-re-reports the same condition with a fresh identifier every interval still lands on
-one row, because deduplication is on **content** (device + event key + severity +
-payload). See [event-lifecycle.md](event-lifecycle.md) §5.4.
+It becomes the event id, which identifies a **message**. It does **not** govern
+duplicates in the operator's sense: a producer that re-reports the same condition
+with a fresh identifier every interval still lands on one row, because
+deduplication is the content-derived record key (`device + summary`, or the
+identifier-key policy hash). See [event-lifecycle.md](event-lifecycle.md) §5.4.
+
+When `EVT_Identifier` is blank and an identifier-key policy is selected, the
+ingress derives a 32-hex `key` from those selected fields and the worker uses that
+instead of `device + summary`. A supplied `EVT_Identifier` never changes the record
+key — keying on a per-delivery id would turn every repeat into a new record.
 
 That distinction is what keeps the board readable at 1 000 events/min: the
 identifier identifies a message, the content identifies a condition.
@@ -225,7 +242,8 @@ curl -sS -X POST "http://<ingress>/events" -H "X-Ingest-Token: $FW_INGEST_TOKEN"
 # expect 400 + "EVT_Severity must be one of CLEAR, HARMLESS, …"
 
 # a CLEAR retires the alert
-#   send CRITICAL, note the open row, then send CLEAR with the same device+key
+#   send CRITICAL, note the open row, then send CLEAR with the same device+summary
+#   (same EVT_EventKey is good practice; those two fields are what the key uses)
 #   expect the row to disappear from the board
 ```
 
@@ -237,9 +255,8 @@ node scripts/send-same-event.mjs     # opens the alert  (EVT_Severity: WARNING)
 node scripts/send-clear-event.mjs    # retires it       (EVT_Severity: CLEAR)
 ```
 
-Both use `EVT_Device: probe-device` / `EVT_EventKey: static.probe`, so the second
-lands on the row the first created. The CLEAR script uses a **different**
-`EVT_Identifier` on purpose: reusing the probe's id would collide with the existing
-record, and the delivery would be absorbed as a duplicate instead of being stored —
-the alert would still retire, but the history would hold no record of why. A
-retirement event is a real event with its own identity.
+Both use `EVT_Device: probe-device`, `EVT_EventKey: static.probe` and the same
+`EVT_Summary`, so the second lands on the row the first created (the key is
+`sha256(device + 0x1f + summary)`). The CLEAR script uses a **different**
+`EVT_Identifier` so the two probe messages are distinguishable in the log, but that
+field is not what the record key or dedup is based on — the summary must match.

@@ -12,7 +12,7 @@ Implementation order, open decisions, and known deviations from the spec.
 | 0.2 | Measure the real event size distribution | [sizing.md](sizing.md) §2.2 — baseline uses the 2 048 B **floor**, not an average; every doubling doubles the working set |
 | 0.3 | Choose node size | [sizing.md](sizing.md) §3.3 — a survivor must host two 52Gi Valkey pods, so **128 GiB nodes** are needed to keep 3-replica redundancy through a node loss |
 | 0.4 | Confirm Sentinel is the role manager | [redis-sentinel.md](redis-sentinel.md) |
-| 0.5 | Confirm image tags/digests for Valkey and redis_exporter | pin before any manifest is committed |
+| 0.5 | Confirm image tags/digests for Valkey and redis_exporter | pin digests before the production deploy |
 
 ### Phase 1 — datastore and ingest queue
 
@@ -20,7 +20,7 @@ Implementation order, open decisions, and known deviations from the spec.
 2. `valkey-headless` Service
 3. `valkey` StatefulSet with AOF on every pod, the 32 MB-rotation sidecar, PDB
 4. `sentinel` ConfigMap + StatefulSet + `sentinel-headless` Service
-5. `sentinel-bridge` Deployment + RBAC (patch Service, exec into pods) — **implemented**, source in [services/sentinel-bridge](../services/sentinel-bridge/)
+5. `sentinel-bridge` Deployment + RBAC (read pods, patch pod labels, maintain `Endpoints/valkey`, hold the Lease) — **implemented**, source in [services/sentinel-bridge](../services/sentinel-bridge/)
 6. Verify: master + 2 stable_sync replicas, sentinels agree, Service points at the master, `min-replicas-to-write 1` on every pod
 
 ### Phase 2 — workloads
@@ -46,7 +46,7 @@ Implementation order, open decisions, and known deviations from the spec.
 
 | Path | Contents |
 |---|---|
-| `base/01-pdb.yaml` | PodDisruptionBudgets for all 7 workloads ([fault-tolerance.md](fault-tolerance.md) §3.3) |
+| `base/01-pdb.yaml` | PodDisruptionBudgets for the 7 core workloads ([fault-tolerance.md](fault-tolerance.md) §3.3); exporters have none |
 | `base/20-valkey-config.yaml` | `valkey.conf` (AOF, `min-replicas-to-write 1`, `noeviction`) + entrypoint + AOF-rotation script |
 | `base/20-event-fold-config.yaml` | `event-fold.lua` mounted into the worker |
 | `base/22-valkey-services.yaml` | headless + master-pointer Service |
@@ -58,7 +58,7 @@ Implementation order, open decisions, and known deviations from the spec.
 | `base/34-http-ingress.yaml` | Deployment + NodePort 30900 — external nginx → `XADD fw:stream:ingest` + `WAIT` ([http-ingress.md](http-ingress.md)) |
 | `base/40-workers.yaml` | Deployment — stream consumer group `workers` |
 | `base/41-ws-gateway.yaml` | Deployment, Service, HPA, Route |
-| `base/42-frontend.yaml` | Deployment, ConfigMap, Service, Route |
+| `base/42-frontend.yaml` | Deployment, two ConfigMaps (`frontend-config`, `frontend-nginx-conf`), Service, Route |
 | `base/60-monitoring.yaml` | 2 ServiceMonitors + 4 PrometheusRules (`fire-watch-stream`, `-valkey`, `-sentinel`, `-workloads`) |
 | `base/kustomization.yaml` | resource list + namespace + common labels |
 | `overlays/ghcr/` | production shape, images from GHCR ([images.md](images.md) §6) |
@@ -72,7 +72,7 @@ Implementation order, open decisions, and known deviations from the spec.
 | `50-networkpolicies.yaml` | removed from scope while the namespace is shared ([networking.md](networking.md) §5) |
 | `10`–`14-rabbitmq-*.yaml` | **removed** — the message broker was replaced by the Valkey stream (§4) |
 
-Rules for every manifest: pinned image digests, explicit `resources`, probes on every container, `securityContext` with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` where possible, pod anti-affinity, and no `:latest`.
+Rules for every manifest: explicit `resources`, probes on every container, `securityContext` with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` where possible, pod anti-affinity (required on every multi-replica workload), and no `:latest` in production. The base currently uses `:latest` for the five service images (internal registry) and tags for Valkey/Sentinel/redis_exporter; pin digests before a production deploy.
 
 Overlay rule: **overlays change replicas, resources, storage, schedules and hostnames — never a durability or safety invariant.** Those live in the base and are reviewed there.
 
@@ -101,7 +101,7 @@ Overlay rule: **overlays change replicas, resources, storage, schedules and host
 | Audit copies (event audit queue as WAL, journal audit exchange) | **Dropped** by decision | Durability rests on AOF on every Valkey pod + replication + `min-replicas-to-write 1` + `WAIT 1`. Cost: total loss of all three Valkey PVCs is no longer recoverable in-system ([persistence-and-durability.md](persistence-and-durability.md) §3.1, §4) |
 | "Valkey: … always find 2 replicas to receive writes — `min-replicas-to-write 2`" | **Changed to `min-replicas-to-write 1`** | With 2, losing either replica stopped all writes; with 1, any one Valkey pod can be lost and ingest continues, while an isolated master still refuses. Accepted cost: a bounded partition window where an old master that kept one replica can accept writes that are discarded on demotion — bounded by `WAIT 1`, bridge endpoint withholding, client re-resolution and nginx retry ([fault-tolerance.md](fault-tolerance.md) §4.1). |
 | "Valkey shall use AOF feature" | **met** — on every pod | `appendonly yes` + `appendfsync everysec`, with rotation at 32 MB of growth enforced by a sidecar because the engine cannot express that rule ([valkey.md](valkey.md) §4.2) |
-| "Redis Sentinels are needed for the workers, I think" | confirmed: needed for workers, http-ingress, the gateway and the Service selector | [redis-sentinel.md](redis-sentinel.md) |
+| "Sentinels are needed for the workers, I think" (spec) | confirmed: needed for workers, http-ingress, the gateway and the `valkey` Service Endpoints | [redis-sentinel.md](redis-sentinel.md) |
 | "Valkey operator is off the table" | honoured — everything is raw manifests plus a small bridge controller | this document |
 | "No data loss" | met for every single-component failure and full-cluster restart: a 202'd event is on two pods and in their AOFs. Not met for simultaneous loss of all three Valkey PVCs | [persistence-and-durability.md](persistence-and-durability.md) §3–4 |
 

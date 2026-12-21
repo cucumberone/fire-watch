@@ -16,9 +16,10 @@ surface around the tables is MUI and the tables stay hand-built.
 | App bar, status chip, theme/palette controls | MUI `AppBar` / `Toolbar` / `Chip` / `IconButton` |
 | View selector | MUI `Tabs` / `Tab` |
 | Pane headings and actions | MUI `Stack` / `Typography` / `Button` |
-| Closed-tab filters | MUI `TextField` / `FormControl` / `Select` |
+| Filters, window / severity / page-size pickers | MUI `TextField` / `FormControl` / `Select` |
 | Messages | MUI `Alert`, `CircularProgress` |
 | Tables | custom (`ScrollTable`, `ResizableTh`) |
+| Inspector / context menu | custom panel (positioned at the pointer, no MUI `Menu`) |
 
 `buildTheme(mode)` creates one theme per resolved mode, memoised on `darkMode` —
 rebuilding it per render would re-render every styled component on every socket
@@ -96,7 +97,7 @@ The frontend is served over HTTPS by a Route; the gateway is a separate Route wi
 The bundle is built once and configured at runtime, because build-time env vars would force a rebuild per environment:
 
 ```text
-/usr/share/nginx/html/config.json   (mounted from ConfigMap)
+/usr/share/nginx/html/config.json   (mounted from ConfigMap frontend-config)
 {
   "wsUrl": "wss://ws.fire-watch.example.com",
   "apiUrl": "",
@@ -106,11 +107,23 @@ The bundle is built once and configured at runtime, because build-time env vars 
 }
 ```
 
-`resyncSeconds` bounds how long a missed `close` frame can leave a stale row on
-screen (see [websocket-server.md](websocket-server.md) §3.3). `0` disables the
-timer; the reconnect and tab-visibility resyncs still fire.
+| Field | Used by | Meaning |
+|---|---|---|
+| `wsUrl` | `resolveWsUrl()` | gateway WebSocket URL; empty sets the status to `misconfigured` |
+| `apiUrl` | — | reserved; nothing reads it today |
+| `backfillDefaultMinutes` | first `subscribe` | how far back to replay when the client has no `lastTs` yet (default in code: 15) |
+| `resolveWsHostFromPage` | `resolveWsUrl()` | when true, substitute `location.hostname` into the URL (keeps the port) |
+| `resyncSeconds` | resync timer | interval for `{"op":"resync"}`; the manifest sets `60`, and the code's fallback when the field is absent is `300`; `0` disables the timer (reconnect and tab-visibility resyncs still fire) |
 
-nginx serves `config.json` with `Cache-Control: no-store`; `index.html` also `no-store`; hashed assets get `immutable, max-age=31536000`.
+`resyncSeconds` bounds how long a missed `close` frame can leave a stale row on
+screen (see [websocket-server.md](websocket-server.md) §3.3).
+
+nginx serves `config.json` and `index.html` with `Cache-Control: no-store`. The
+built bundle and stylesheet are fingerprinted as `app.<12-hex>.js` and
+`app.<12-hex>.css` and only those hashed names get `immutable, max-age=31536000`;
+`app.css` was previously unhashed and could be served stale forever. The build
+(`build.js`) rewrites both `index.html` references, and the frontend workflow
+asserts a `dist/app.*.css` exists before building the image.
 
 ## 4. WebSocket client requirements
 
@@ -119,23 +132,25 @@ nginx serves `config.json` with `Cache-Control: no-store`; `index.html` also `no
 | Reconnect | jittered exponential backoff, 0.5s → 30s cap, infinite retries |
 | Resume | on reconnect, send `subscribe` with `since` = last received event arrival timestamp (`brokerTs`) minus 5s overlap |
 | Resync | send `resync` every `resyncSeconds`, on every reconnect, and when the tab becomes visible. A snapshot **replaces** the alert map, including when it is empty — merging would keep rows that have already retired ([websocket-server.md](websocket-server.md) §3.3) |
-| De-duplication (transport) | keyed on event `id` (overlap + at-least-once delivery can duplicate) |
-| De-duplication (occurrence) | render `count` from `op: alert` frames; never increment it per received event — the worker coalesces ([event-lifecycle.md](event-lifecycle.md) §5.4) |
+| De-duplication (transport) | live tail: `insertEvent` drops an entry with the same `id` AND `brokerTs`; All events: `insertAllEvent` drops a row with the same record `key` (`key ?? id`); alert frames: the client folds each `(key, deliveryId)` arrival once |
+| De-duplication (occurrence) | one `count` per arrival: the client pairs the `op: event` and `op: alert` frames for the same `deliveryId` so it does not fold twice; when the frame carries `row.count` that server count is authoritative ([event-lifecycle.md](event-lifecycle.md) §5.4) |
 | Ordering | sort by `brokerTs` (stream entry timestamp), not receive order and not producer `ts` — cross-worker delivery can invert ([event-lifecycle.md](event-lifecycle.md) §2) |
 | `applied` code | **must** be honoured: `0` dropped (duplicate or stale) / `1` applied / `3` closed. `2` is a retired alias for `1`. Treating `0` as an applied event double-counts redeliveries ([event-lifecycle.md](event-lifecycle.md) §9) |
-| Alert state | render from `op: alert` frames and, on connect, from the `op: snapshot` frame; never derive "is it open" or the count from the event list ([websocket-server.md](websocket-server.md) §3.1) |
+| Alert state | render from `op: alert` frames and, on connect, from the `op: snapshot` frame; never derive "is it open" or the count from the event list ([websocket-server.md](websocket-server.md) §§3.1–3.2) |
 | Initial load | `op: snapshot` **replaces** the alert map, it is not merged: it is the complete open set, so an omitted row is genuinely closed. Merging would resurrect rows retired while the socket was down |
 | `msgc` decoding | field may be gzip + base64. Decode with the native `DecompressionStream`; on failure render `[undecodable payload]` and keep the rest of the alert usable ([payload-and-compression.md](payload-and-compression.md) §5) |
 | `msg` decoding | always plain — leave it alone (it is below the compression threshold by design) |
 | Field naming | the wire says `msg` / `msgc`; the UI says **Summary** / **MsgCompleteString**. Renamed once, at the ingest boundary, by `toViewEvent()` in `src/lib.js` (§4.1) |
+| `EVT_*` enrichment | `toViewEvent()` maps `payload.EVT_*` onto `device`, `agent`, `agentOwner`, `eventKey`, `environment`, `identifier`, `details`, `url` (§4.2b) |
 | Severity display | `FATAL` > `CRITICAL` > `WARNING` > `HARMLESS` > `CLOSE`; `HARMLESS` / `CLOSE` are retirement events and are green, not grey, because "resolved" is a success state |
 | Row colouring | opt-in, persisted; whole row tinted by severity with a 3px left bar. Off by default — at 1 000 events/min a fully tinted table is harder to scan |
+| Severity colours | built-in tokens overridden by the shared `config:severity-colors` palette (`severityPaletteVars`); badge/row colour follows the DISPLAYED label (§5.1) |
 | Theme | `auto` (follow `prefers-color-scheme`) / `light` / `dark`, persisted in `localStorage`; `auto` is stored as the *absence* of the key so a later OS change still applies |
-| Buffering | render at most `N` rows (default 500) in the live table; older windows come from backfill |
+| Buffering | render at most `N` rows (`EVENT_LIMIT` = 500) in the live table; older windows come from backfill. All events is capped at `ALL_EVENTS_LIMIT` = 1000 |
 | Live tail | its own **tab**, not a drawer under the alert table. See §5.5 for why the drawer was replaced |
 | Acknowledgement | an `Ack` column showing state, and the **action is a right-click menu item** on the row. State arrives on `op: alert` frames carrying `ack`, is re-read on reconnect and when the displayed key set changes, and is dropped locally on `applied: 1` because the fold clears it there ([acknowledge.md](acknowledge.md) §6) |
-| Backpressure | if the socket's `bufferedAmount` exceeds a threshold, drop render cadence rather than the socket |
-| Visibility | close the socket when the tab is hidden > 5 min, reconnect on focus with backfill |
+| Backpressure | none client-side; the gateway's per-connection outbound queue (`FW_MAX_OUTBOUND_QUEUE`) closes a slow consumer with `slow_consumer` instead of buffering |
+| Visibility | the socket is not closed on tab hide; returning to a visible tab sends `resync` immediately (§5.5) |
 
 ### 4.1 Wire names vs. UI names
 
@@ -174,24 +189,24 @@ The general rule: **any path that maps a stored record must decode it first.** T
 are three of them and they must stay in step — live frames, `op: allEvents`, and
 `op: closed`.
 
-### 4.2 Occurrence fields and worker enrichment
+### 4.2 Occurrence fields on the view event
 
-The UI shows four fields that the workers add to `payload` before the event reaches Valkey. All are optional — an unenriched event must still render.
+The worker **does not annotate arbitrary payload keys**; the `EVT_*` contract has
+no `CIF` / `AlarmIDKey` / `SupportGroupName` family, and no such columns exist in
+the tables. What a row shows comes from the fold's record and the canonical
+payload:
 
-| Wire key(s) | UI column | Notes |
+| View field | Source | Notes |
 |---|---|---|
-| `FirstOccurrence`, `firstOccurrence`, `first_occurrence` | First occurrence | epoch ms or ISO 8601 |
-| `LastOccurrence`, `lastOccurrence`, `last_occurrence` | Last occurrence | falls back to the event's arrival timestamp (`brokerTs`) |
-| `Count`, `count` | *(no column)* | parsed for the alert rollup's sake but **no longer displayed**: the `EVT_*` schema has no such field and the ingress never adds one, so it was a constant `1` in every event row. Removed for that reason — see §5.6 |
-| `CIF` | CIF | acronym, arrives uppercase |
-| `AlarmIDKey` | Alarm ID key | `ID` stays uppercase; all four other casings accepted |
-| `AlarmOwner` | Alarm owner | |
-| `AutoClose` | Auto close | boolean renders as `yes` / `no` |
-| `SupportGroupName` | Support group | |
+| `firstOccurrence` | record `firstSeen` (via `evt.firstOccurrence`) | falls back to a producer-side `FirstOccurrence` in payload, then the event's `brokerTs` |
+| `lastOccurrence` | record `lastSeen` (via `evt.lastOccurrence` / `evt.lastSeen`) | falls back to `brokerTs` |
+| `count` / `alertCount` | the fold's `count` on the record | one rollup per condition; not a per-delivery field |
+| `alertState`, `alertClosedAt`, `alertClosedBy` | record `state` / `closedAt` / `closedBy` | rendered as the State chip |
+| `device`, `agent`, `agentOwner`, `eventKey`, `environment`, `identifier`, `details`, `url` | `payload.EVT_*` (or wire aliases) | the configurable enriched columns (§4.2b) |
+| `wire` | untouched wire record | what the inspector flattens |
 
-Accepted spellings are listed explicitly rather than matched case-insensitively: a genuine unrelated `cif` must never be mistaken for the enriched one. `AlarmIDKey` accepts `AlarmIDKey`, `AlarmIdKey`, `alarmIDKey`, `alarmIdKey` and `alarm_id_key`, because `ID` is an acronym upstream tools spell inconsistently.
-
-**Fallback rule.** Without enrichment, a single raw event is its own first *and* last occurrence with `count: 1`. That is the honest answer for one event; extrapolating a wider window would be a guess. `first` and `last` therefore being equal is expected and correct for an unenriched stream — it does not indicate a bug.
+**Fallback rule.** A bare event with no record fields is its own first *and* last
+occurrence with `count: 1`; that is the honest answer for a single delivery.
 
 ### 4.2b The optional enriched columns
 
@@ -251,42 +266,54 @@ the component. A test asserts declaration order.
 
 ### 4.3 Column order
 
-Both tables lead with identity and status, then time, then volume, then the human-readable text, then enrichment. Keeping the two tables in the same order means an operator's eye lands in the same place after switching views.
+Every table leads with severity/identity, then time, then volume where it applies,
+then the human-readable summary, then the configured enriched columns. Keeping the
+tables in the same order means an operator's eye lands in the same place after
+switching views.
 
-| Open alerts | Live events / All events |
+| Open alerts | Live events | All events |
+|---|---|---|
+| Severity | Severity | Severity |
+| First occurrence | State | State |
+| Last occurrence | First occurrence | First occurrence |
+| **Count** | Last occurrence | Last occurrence |
+| Summary | Summary | **Count** |
+| Ack | *(enriched columns)* | Summary |
+
+`ALERT_COLS`, `EVENT_COLS` and `ALL_EVENT_COLS` are the fixed prefixes; the
+configurable enriched columns (§4.2b) are appended after them.
+
+Two more tables have their own fixed columns:
+
+| History | Event Storm |
 |---|---|
-| Severity | Severity |
-| First occurrence | First occurrence |
-| Last occurrence | Last occurrence |
-| **Count** | *(removed — always 1)* |
-| Summary | Summary |
-| Ack | CIF, Alarm ID key, Alarm owner, Auto close, Support group |
-
-The Count column exists only on the alert table, where it is the fold's occurrence
-rollup. The event tables had one too, carrying a per-message `Count` field that no
-producer sends; it was a constant `1` and has been removed (§5.6).
+| Severity | Device |
+| Received | Event key |
+| Summary | Configured (`limit / windowMs`) |
+| Key | Peak |
+| | Shed |
+| | Last breach |
+| | Action (Dismiss) |
 
 **The alert table has no Key column.** It used to be last, on the reasoning that a
 stable identifier is read once rather than scanned — but that argued for moving it,
 not for keeping it. The value is an opaque 32-hex hash of the condition: an address,
-not information. It was also the widest single cell in the pane, spent on something
-nobody reads, while the columns that carry the signal (severity, recency, count,
-summary) were squeezed.
+not information. Every action that needs it (close, ack, journal) holds it on the
+row, and the **inspector** still shows it as its first field. History shows it in
+the `Key` column; Event Storm shows device and event key as separate columns.
 
-Nothing is lost: the key is still the row's identity, every action that needs it
-(close, ack, journal) already holds it, and the **inspector** still shows it as its
-first field. All events and the live tail show their keys in the enriched columns.
 `lib.test.js` asserts that the header list, the row's `<td>` count and the width
 array stay in step, because a half-edit here shifts every cell under the wrong
 heading.
 
-With ten columns the live table is horizontally tight, so:
+With the fixed columns plus several enriched columns the tables are horizontally
+tight, so:
 
-- **no cell ever wraps.** A wrapped value corrupts the value — `CIF-\n7730` is
+- **no cell ever wraps.** A wrapped value corrupts the value — `EVT_AGENT-\n7730` is
   unreadable, and a timestamp split across two lines is worse than a scrollbar.
   Cells are `white-space: nowrap` with `text-overflow: ellipsis`; the container
   scrolls horizontally. The full text of any record is available from the
-  right-click **Information** panel (§5.7).
+  right-click **Information** panel (§5.9).
 - headers may still wrap, because a wrapped header costs a line while a wrapped
   value corrupts the value
 - the tables are `table-layout: fixed` inside a `.tablewrap` with `overflow-x:
@@ -341,7 +368,7 @@ inspector shows the raw ISO and epoch values for anyone who needs UTC.
 
 Each header cell carries a 7px drag handle on its right edge (`role="separator"`).
 Dragging sets a width for that column only; widths are persisted per table in
-`localStorage` (`fw:colw:alerts`, `fw:colw:events`, `fw:colw:all`, `fw:colw:closed`).
+`localStorage`: `fw:colw:alerts`, `fw:colw:events`, `fw:colw:all`, `fw:colw:history`, `fw:colw:storm`, plus `fw:colw:alerts-enriched`, `fw:colw:events-enriched` and `fw:colw:all-enriched` for the configurable columns (keyed by view field).
 
 **Widths are keyed by column LABEL, never by index.** They used to be keyed by
 position, which is silently wrong the moment a column is added or removed: deleting
@@ -369,8 +396,7 @@ Three deliberate choices:
   `body.resizing` keeps the `col-resize` cursor and suppresses text selection for
   the duration, or the drag selects the whole table.
 
-Only the leading columns of the live table are resizable; the enriched columns are
-appended after them with natural widths.
+All fixed columns and the configured enriched columns are resizable, each with its own default width (`ALERT_DEFAULT_W`, `EVENT_DEFAULT_W`, `ALL_EVENT_DEFAULT_W`, `HISTORY_DEFAULT_W`, `STORM_DEFAULT_W`, `ENRICHED_DEFAULT_W`). A widthless column in a `table-layout: fixed` table is allotted zero, so every column must carry one.
 
 #### Making the two tables the same width
 
@@ -411,23 +437,36 @@ narrow window.
 
 ## 5. UI preferences
 
-Three presentation preferences are persisted. All are client-side only — they are
-not sent to the gateway and they do not affect `applied` handling.
+Everything here is client-side only (`localStorage`) — none of it is sent to the
+gateway and none of it affects `applied` handling. Global configuration (column
+names, severity colours, ingest schema) lives in Valkey instead
+([configuration.md](configuration.md)).
 
 | Preference | Values | Default | Storage |
 |---|---|---|---|
-| Theme | `auto`, `light`, `dark` | `auto` | `localStorage['fw:theme']` |
+| Theme | `auto`, `light`, `dark` | `auto` | `localStorage['fw:theme']` (absent = auto) |
 | Colour rows | on, off | off | `localStorage['fw:rowColor']` |
-| Selected tab | `alerts`, `events`, `all` | `alerts` | `localStorage['fw:tab']` |
+| Operator name | free text (≤64) | empty | `localStorage['fw:operator']` — signs journal notes and acks |
+| Selected tab | `alerts`, `events`, `all`, `storm`, `history` | `alerts` | `localStorage['fw:tab']` |
+| Hidden columns | JSON array of `EVT_*` keys | `defaultHidden()` | `localStorage['fw:hiddenColumns']` |
+| Nav rail expanded | `1` / `0` | expanded (`1`) | `localStorage['fw:nav']` |
 
-Column widths are persisted separately per table (`fw:colw:alerts`,
-`fw:colw:events`, `fw:colw:all` — §4), keyed by column label.
+Column widths are persisted separately per table (`fw:colw:<table>` — §4.3), keyed
+by column name.
 
 The selected tab is persisted because it is a **workspace preference, not
 transient UI state**: an operator working All events should not be reset to Alerts
 on every reload. An unknown stored value — including a `closed` left behind by the
 removed tab — falls back to `alerts` rather than throwing or rendering an empty
 page.
+
+`localStorage` access is wrapped in `try/catch`: Safari private mode throws on
+read, and a lost preference must never break the render.
+
+The hidden-column set is the **complement** (`normaliseHidden` drops locked keys,
+non-strings and duplicates); `defaultHidden()` hides every unlocked key that is not
+marked `defaultOn`, which is all of them except `EVT_EventKey`. **Reset to
+defaults** in the column picker restores it.
 
 Both toggles are **icon buttons**, not checkboxes:
 
@@ -450,13 +489,19 @@ Theme is applied as `html[data-theme="<value>"]`, or no attribute at all for `au
 - no attribute + light OS → light
 - attribute beats the OS, in both directions
 
-`localStorage` access is wrapped in `try`/`catch`: Safari private mode throws on read, and a lost preference must never break the render.
-
 ### 5.1 Severity colours
 
-Every severity is a token pair, so both themes stay legible:
+Every severity is a token pair, so both themes stay legible. These are the
+**built-in defaults** (`SEVERITY_COLOR_DEFAULTS` in `lib.js` and
+`services/ws-gateway/src/severityColors.js`, mirrored as CSS tokens in
+`build.js`); an operator can override any of the five from **Configuration →
+Severity colours**, which stores the shared palette in Valkey
+`config:severity-colors` and emits CSS custom properties (`--sev-<key>-bg/fg`,
+`--row-<key>`, `--row-<key>-fg`, `--bar-<key>`). The badge foreground is derived
+by luminance contrast, and the row tint by blending the colour over the theme
+background.
 
-| Severity | Badge | Row tint | Meaning |
+| Severity | Default badge | Row tint | Meaning |
 |---|---|---|---|
 | `FATAL` | **black**, white text | black | unrecoverable |
 | `CRITICAL` | red, white text | red | service affecting |
@@ -530,10 +575,11 @@ reads as grey/unknown, which is the one thing the badge exists to prevent. The r
 is still visibly retired through its timestamps, summary and key — the cells where
 nobody is reading colour.
 
-Column 1 is Severity in **every** table (`ALERT_COLS`, `CLOSED_COLS`,
-`EVENT_COLS`, `ALL_EVENT_COLS` all begin with it), so this is one rule in
-`build.js` rather than a class sprinkled across three row components. Adding a
-table whose first column is not Severity means revisiting it.
+Column 1 is Severity in every table that has one (`ALERT_COLS`, `EVENT_COLS`,
+`ALL_EVENT_COLS`, `HISTORY_COLS` all begin with it), so this is one rule in
+`build.js` rather than a class sprinkled across the row components. The Event Storm
+table is the exception: its first column is Device and its rows are not severity
+tinted.
 
 ### 5.2 Whole-row colouring
 
@@ -548,10 +594,11 @@ Colour is never the only signal: the `sev` badge still carries the severity as t
 
 ### 5.3 Eventless frames — and the blank page they caused
 
-A **content duplicate** is absorbed by the worker: the copy is discarded and only
-the rollup moves, so the gateway fans out `{kind:'occurrence', key, applied}` with
-**no event attached** ([event-lifecycle.md](event-lifecycle.md) §5.4). The client
-still has to increment that row's count — `count` is owned by the fold.
+A **content duplicate** is absorbed by the worker: the copy is not stored as a
+second record, only the rollup moves; the gateway fans out an `op: alert` frame with
+**no event attached** (carrying `row` when the record is open)
+([event-lifecycle.md](event-lifecycle.md) §5.4). The client still has to update that
+row's count — `count` is owned by the fold.
 
 The first version of `applyAlert` handled that by falling back to `undefined` for
 `severity` when the row was new. That produced a row with no severity, and the
@@ -569,11 +616,11 @@ first is a content duplicate.
 
 Two independent fixes, because either alone would leave the other latent:
 
-1. `applyAlert` will not create a row from a frame with **no event** when the key
-   has never been seen. The first delivery of a condition always carries its
-   event, so an eventless frame for an unseen key means this client missed the
-   original — the next `resync` supplies the real row. Ignoring it cannot make the
-   server's state wrong, only this client briefly stale.
+1. `applyAlert` will not create a row from a frame with **no event and no `row`**
+   when the key has never been seen. When the gateway attaches `row` (the normal
+   path now) the row is built from it; otherwise the next `resync` supplies the real
+   row. Ignoring it cannot make the server's state wrong, only this client briefly
+   stale.
 2. `Badge` tolerates a missing severity and renders an `unknown` badge instead of
    throwing. A single malformed frame must never be able to blank the page, so no
    render path is allowed to assume a field is present.
@@ -616,45 +663,49 @@ loop. The panel waits for the next state change or a reload.
 This was verified by forcing a render throw in the alert table and confirming the
 header, the other pane and the socket all stayed functional.
 
-### 5.5 Four tabs: Open alerts, Live events, All events, History
+### 5.5 Five tabs: Open alerts, Live events, All events, Event Storm, History
 
 The drawer is gone. It was a primary view with an accessory bolted underneath: it
 could only be expanded or invisible, it competed with the alert table for vertical
 space, and at `max-height:38vh` it either hid during an incident or ate a third of
 the screen.
 
-Three peers replace it, because "what is firing", "what did we receive", and "what
-happened in this window" are parallel questions rather than a hierarchy:
+Five peer tabs replace it, because "what is firing", "what did we receive",
+"what happened in this window", "which device/key is storming" and "what did we
+receive per delivery" are parallel questions rather than a hierarchy:
 
 | Tab | Answers | Source |
 |---|---|---|
 | **Open alerts** | what is firing right now | `op: snapshot` on connect + `op: alert` live |
 | **Live events** | what did we actually receive, and when | `op: event` frames, arrival order |
 | **All events** | what happened in the last N, searchable | `op: allEvents`, a windowed query |
-| **History** | every individual delivery, with its fold verdict | `op: history`, a windowed query over `idx:history` ([history.md](history.md)) |
+| **Event Storm** | which `(device, eventKey)` breached ingress storm limits | `op: stormEvents` → `storm:rec:*`, badge pushed by `op: stormSummary` |
+| **History** | every individual delivery | `op: history`, a windowed query over `idx:history` ([history.md](history.md)) |
 
-A fourth **Closed** tab existed and has been **removed**. Everything it showed is
-already answerable from All events, which lists every stored record including the
-retirements (`severity: CLOSE`), carries a **State** column joined from the fold,
-and can be narrowed with the severity filter — so a separate 7-day closure window
-was a second view of the same records with its own filters, its own badge and its
-own staleness rules to keep honest. Fewer surfaces, one source of truth.
+The Closed tab was removed (it was a fourth tab before Event Storm and History
+were added): everything it showed is already answerable from All events, which
+lists every stored record including the retirements (`severity: CLOSE`), carries a
+**State** column joined from the fold, and can be narrowed with the severity
+filter — so a separate 7-day closure window was a second view of the same records
+with its own filters, its own badge and its own staleness rules to keep honest.
+Fewer surfaces, one source of truth.
 
 The server side stayed: `idx:event:closed` is still maintained by the fold and
 `op: closed` still answers, because the index is what makes "what is closed" a
 bounded read rather than a SCAN (`docs/websocket-server.md` §3.5).
 
-A **left navigation rail** sits beside all of this, holding two areas: **Board** (the
-tabs above) and **Configuration → Data to columns**. The rail is collapsible and the
-choice is remembered; collapsed it keeps its icons and `aria-label`s so it stays
-usable rather than becoming a mystery strip. Configuration pages are NOT tabs: they
-are a different kind of screen, and putting "Data to columns" beside "Open alerts"
-would imply it is another way of looking at events
-([configuration.md](configuration.md)).
+A **left navigation rail** sits beside all of this, holding **Board** (the tabs
+above) and the three **Configuration** pages: **Data to columns**, **Ingest schema**
+and **Severity colours**. The rail is collapsible and the choice is remembered;
+collapsed it keeps its icons and `aria-label`s so it stays usable rather than
+becoming a mystery strip. Configuration pages are NOT tabs: they are a different
+kind of screen, and putting "Data to columns" beside "Open alerts" would imply it is
+another way of looking at events ([configuration.md](configuration.md)).
 
 The events tables render their enrichment columns from the **global**
-`data-to-columns` configuration rather than a fixed list, so a renamed or hidden field
-applies to every user at once ([configuration.md](configuration.md) §6).
+`data-to-columns` configuration plus the operator's local hidden list rather than a
+fixed list: a rename applies to every user at once, while hiding a column is per
+browser ([configuration.md](configuration.md) §§6, 10.1).
 
 Badges come from `tabBadgeCount(tabId, counts)` in `lib.js`, which switches
 explicitly per tab and **throws on an unknown id**. A tab opts out with
@@ -686,11 +737,12 @@ could never be reproduced there — the harness grew while production would not.
 harness now folds by record key, and its live generator emits a new condition per
 tick rather than cycling 12 fixed ones.
 
-**The State column answers "is this incident open now".** An event record is immutable
-— it carries no state of its own. Open/closed is a property of the **alert**
-(the 32-hex record key), which the fold maintains on `event:<key>`, and every frame carries it
-onto each row as `alertState` / `alertClosedAt` using one pipelined `HMGET` over the
-**distinct** alerts in the page (400 events from 4 incidents costs 4 lookups, not 400).
+**The State column answers "is this incident open now".** The record is the condition
+(`event:<key>`), and the fold maintains its `state` on that same hash. `_row()` reads
+it as `alertState` / `alertClosedAt` / `alertClosedBy` on every snapshot, query and
+`op: alert` row. A row that arrived live without a query (an `op: event` frame)
+carries no state of its own, so the render path falls back to the client's own
+`alerts` map: present there means `open`, absent means `closed`.
 
 Three states, and `unknown` is deliberately **not** rendered as closed:
 
@@ -736,21 +788,22 @@ to exercise, which is why the producer value is now derived from the final sever
 **The tab is a query that stays live.** A query alone was a still photograph of a
 live board: it answered once, on first open, and the list and its badge then sat at
 whatever the count was at that instant. An operator watching the tab saw nothing
-move. So a stored event that arrives while the tab is loaded is appended through
-`insertAllEvent`, which de-duplicates on **id alone** — deliberately unlike the live
-tail's `insertEvent`, which also compares `brokerTs`.
+move. So a stored record that arrives while the tab is loaded is appended through
+`insertAllEvent`, which de-duplicates on the **record key** (`key ?? id`) — unlike
+the live tail's `insertEvent`, which keeps one row per arrival and de-duplicates on
+`id` + `brokerTs`.
 
 The asymmetry is the whole point, and it follows from the two questions:
 
-| List | Question | An absorbed repeat |
+| List | Question | A repeat of the same condition |
 |---|---|---|
 | Live events | what *arrived* | a distinct arrival — include it |
-| All events | what is *stored* | never written — exclude it |
+| All events | what is *stored* | same record key — update/ignore, not a second row |
 
-Storage is one record per CONDITION at `event:<key>`, so a second row for the same key would
-be a row the tab's own query could never return. Frames with `applied: 0` are
-therefore skipped outright; their ids are new, so no de-duplication rule could have
-caught them.
+Storage is one record per CONDITION at `event:<key>`, so a second row for the same
+key would be a row the tab's own query could never return. `insertAllEvent` therefore
+ignores an arrival whose `key` the list already holds, and a frame with `applied: 0`
+(a redelivery the fold dropped) never touches the alert map.
 
 The query reply is still authoritative for its window, but it is **merged** rather
 than assigned: it only covers up to `untilMs`, so replacing the list wholesale
@@ -776,11 +829,10 @@ a query answers, because "we have not asked" is not "there are none"; the badge 
 back to the row count only during that first in-flight query.
 
 **The window is fetched once on CONNECT, not on first open.** One bounded query per
-connection is a fair price for a badge that is never wrong. `total` is cleared when the
-range changes — it described the *previous* window — and decremented on a delete, so it
-cannot outlive the rows it counts. A live arrival increments it once a query has
-answered, or the badge would freeze at whatever the last fetch said while the list
-visibly grew.
+connection is a fair price for a badge that is never wrong. `total` is the server's
+`ZCOUNT` for the window; a live arrival increments `windowAdded` once a query has
+answered, and a delete decrements it, so the badge (`total + windowAdded`) cannot
+drift from the list. Changing the range clears `loadedAt`/`windowAdded` and re-queries.
 
 **No heading and no count chip in a pane header.** The tab strip sits directly above
 and already names the pane, and its badge already carries the count. A heading
@@ -788,12 +840,12 @@ restating the selected tab is the one control on screen that tells the operator
 nothing, and on a live tab the two counts could disagree for a frame — two numbers
 side by side, one of them stale, is worse than one.
 
-This applies to all four panes. **Open alerts** lost its whole header row, because
+This applies to the data panes. **Open alerts** lost its whole header row, because
 after the heading and chip were removed there was nothing left in it — an empty 40px
 band of vertical space above the data. **Live events** kept its row for the
 `N of last 500` chip, which is NOT redundant with the badge: it carries the buffer
 LIMIT, the difference between "all of it" and "the newest slice", which matters when
-reading a tail. **All events** keeps a row for its own controls.
+reading a tail. **All events** keeps a row for its own controls, and **Event Storm** has a description plus a `Refresh` button; **History** has its own window / severity / page-size / refresh row.
 
 **The refresh button belongs next to the control it re-runs**, not pushed to the far
 right. On All events that is the window picker and the severity filter: the button
@@ -820,8 +872,8 @@ Measured in the browser on All events: **one `allEvents` frame for the first cli
 none for the second** — the pane kept its rows while looking freshly opened, which is
 the exact failure the entry-refresh rule exists to prevent. `Tab` *does* always call
 the `onClick` prop, so the tabs report re-clicks there and a `tabNonce` counter is
-bumped; both query effects key on it (`status|range|nonce`). Only All events and
-History do — the live tabs stream their own updates.
+bumped; the query effects key on it. All events, Event Storm and History re-read on
+every entry and on re-click — the live tabs stream their own updates.
 
 **One interaction, one query.** The window picker used to call `loadAllEvents`
 directly while the tab effect also fired on `allEvents.range`, so a single range
@@ -956,15 +1008,21 @@ backfill instead: `subscribe` replays the events in the window since `since`
 time range, and the newest row is a real arrival rather than whatever the fold
 happened to leave as `lastId`.
 
+**The Live events tab is read-only for row actions.** It has selection disabled and
+no right-click menu — every action on a row belongs to the alert or stored record
+and lives on Open alerts / All events (§5.8.1, §5.9). It renders the `N of last 500`
+chip and a Pause/Resume button (§5.8); no Count column.
+
 ### 5.7 The Closed tab, and why it was removed
 
-A fourth tab listed what retired in the last 7 days (`op: closed`, newest closure
-first, its own filter row, its own `stale` chip and its own badge). It has been
-removed as redundant: **All events already lists the same records.** Every
-retirement is a stored event with `severity: CLOSE`, All events carries the
-fold-joined **State** column, and its severity filter narrows to exactly those
-rows — so the second tab was another view of one source of truth, with a second
-set of filter rules, badge semantics and staleness states to keep correct.
+A tab listed what retired in the last 7 days (`op: closed`, newest closure first,
+its own filter row, its own `stale` chip and its own badge). It has been removed as
+redundant: **All events already lists the same records.** Every retirement is a
+stored event with `severity: CLOSE`, All events carries the fold-joined **State**
+column, and its severity filter narrows to exactly those rows — so the second tab
+was another view of one source of truth, with a second set of filter rules, badge
+semantics and staleness states to keep correct. Its slot in the tab bar is now
+taken by **Event Storm** and **History** (five tabs in total).
 
 What that tab needed, and where each need now lives:
 
@@ -1040,33 +1098,42 @@ carries no `aria-selected` and no handler at all.
 
 ### 5.9 Record inspector
 
-Right-clicking a row in **Open alerts** or **All events** opens a **two-level menu**:
+Right-clicking a row in **Open alerts**, **All events**, **History** or
+**Event Storm** opens a panel at the pointer. The first level lists the actions
+for that row plus **Journal (n)** (when the row carries a record key) and the
+intrinsic **Information** row; Information opens the second level:
 
 ```text
 level 1                          level 2
 ┌──────────────────────┐         ┌──────────────────────┐
-│ Acknowledge          │  ──────▶│ ← record key         │
-│ Information          │         │ every field, flat    │
-└──────────────────────┘         └──────────────────────┘
+│ Acknowledge / Close  │  ──────▶│ ← record key         │
+│ Delete (All events)  │         │ every field, flat    │
+│ Journal (n)          │         └──────────────────────┘
+│ Information          │
+└──────────────────────┘
 ```
 
 The split exists because the previous panel showed actions and the whole field
 dump together: a routine acknowledge sat next to ~40 lines of JSON. Actions are
 now one click and the detail is opt-in, and there is room to add actions later
-without the menu becoming a wall of text.
+without the menu becoming a wall of text. History rows offer only Journal and
+Information; Event Storm rows offer **Dismiss breach** (danger styled) and
+Information.
 
 `Information` lists **every key/value pair of that record** — including `payload`
 keys the table does not show.
 
 | Detail | Behaviour |
 |---|---|
-| Source record | the untouched wire event (`evt.wire`), not the view event. Otherwise every field would appear twice, once as `payload.CIF` and once as the derived `cif` |
+| Actions | the panel renders the row's actions, then `Journal (n)` when the row has a record key, then its intrinsic `Information` row; the back link returns to the action list |
+| Source record | the untouched wire record (`evt.wire`), not the view event. Otherwise every field would appear twice, once as `payload.EVT_Agent` and once as the derived `agent` |
 | Nesting | objects and arrays are flattened to dotted / indexed paths (`payload.nested.depth`, `tags[0]`) rather than stringified — the point is to see inside `payload`, not `[object Object]` |
-| Timestamps | rendered as `YYYY-MM-DD HH:MM:SS (raw)` — the same clock the tables use, with the original value kept in parentheses. Matched by FIELD NAME (`brokerTs`, `closedAt`, `firstSeen`, `ts`, `FirstOccurrence`, …), not by sniffing values, because a bare number is ambiguous: a count of `1794319171950` and a timestamp of the same value are indistinguishable, and guessing would rewrite a legitimate number. Epoch ms, epoch seconds and ISO strings are all accepted; an unparseable value falls back to the raw string rather than printing `Invalid Date` |
+| Redundant id | `id` is dropped when it equals `key` (they are the same record address); it is kept when no `key` exists (`dropRedundantId`) |
+| Timestamps | rendered as `YYYY-MM-DD HH:MM:SS (raw)` — the same clock the tables use, with the original value kept in parentheses. Matched by FIELD NAME (`brokerTs`, `closedAt`, `firstSeen`, `lastSeen`, `ts`, `firstOccurrence`, …), not by sniffing values, because a bare number is ambiguous: a count of `1794319171950` and a timestamp of the same value are indistinguishable, and guessing would rewrite a legitimate number. Epoch ms, epoch seconds and ISO strings are all accepted; an unparseable value falls back to the raw string rather than printing `Invalid Date` |
 | Absent vs. null | `undefined` keys are omitted (an absent field is noise); `null` is shown, because absence and explicit null are different facts. `0` and `false` are values and are shown |
 | Still-compressed fields | labelled `[gzip, N base64 chars]` rather than dumping base64 |
 | Cycles | detected with a `WeakSet` and reported as `[circular]`; a malformed payload must never blow the stack on a right-click |
-| Size | `620px` wide, `max-height:min(560px, 100vh-1rem)`, from the stylesheet only. The action list is short, so the panel only reaches full height on the Information view — which is the view that needs it: 16 typical fields fit with no scrolling, where the previous `460x320` cap forced a scrollbar through the very values the panel exists to reveal |
+| Size | `620px` wide, `max-height:min(560px, 100vh-1rem)`, from the stylesheet only; measured from the element (`offsetWidth/offsetHeight`) before clamping, because the Information view is taller than the action list |
 | No horizontal scroll | `table-layout:fixed` with a 34% key column and `overflow-wrap:anywhere` on values. Without it the table sized to its longest cell and the panel grew a sideways scrollbar |
 | Positioning | clamped to the viewport **using the element's measured size** (`offsetWidth/offsetHeight` after layout), re-run when the view toggles because the Information table is a different height from the action list. The size is deliberately not duplicated in JS — the two copies disagreed when the panel grew, and the stale clamp pushed it off the bottom of the screen |
 | Information is intrinsic | the panel always renders its own **Information** row, and caller-supplied actions are filtered for that label. A row that added one anyway produced TWO identical entries, and because the injected one was not wired to `setView('info')` it did nothing when clicked — that exact bug shipped |
@@ -1083,13 +1150,14 @@ The `Ack` column shows *state*; the *action* lives in the right-click menu. Rati
 
 - acknowledging is destructive-ish and one-way for the episode, so it should not sit one stray click away in a dense table row
 - the menu already opens on every row and already shows the record, so the action sits next to the evidence for it
-- it keeps the alert table 7 columns wide instead of 8, which matters at 1 000 events/min
+- it keeps the alert table at 6 fixed columns instead of 7, which matters at 1 000 events/min
 
-It is available on **both** tables. Every row carries the record key, so a live-event
-row and the alert table acknowledge the same object and the two entry points cannot
-diverge. The key arrives on the frame rather than being derived in the browser: it is
-a hash of device + summary, and a second implementation of that hash is exactly how the
-two views would drift ([valkey.md](valkey.md) §2).
+It is offered on **Open alerts only**. The All events menu offers Close, Delete,
+Journal and Information — an event row is a stored record, and ack is an
+episode-level claim on the open alert, so the claim lives where the alert row is.
+The key arrives on the frame rather than being derived in the browser: it is a
+32-hex record key, and a second implementation of the hash would drift from the
+server ([valkey.md](valkey.md) §2).
 
 When the alert is already acked the menu item is present but disabled and reads `Acked by <name>`, with the timestamp in its tooltip. A disabled item is used rather than removing it, so the menu does not change shape between rows.
 
@@ -1099,21 +1167,36 @@ The alert table resolves the inspector record from the **latest applied event** 
 
 ## 6. nginx configuration notes
 
-```nginx
-# unprivileged image: no user directive, listen 8080
-server {
-  listen 8080;
-  root /usr/share/nginx/html;
+The server block is the `frontend-nginx-conf` ConfigMap in
+`k8s/base/42-frontend.yaml` (the image also carries the same block in
+`services/frontend/nginx.conf`):
 
-  location = /config.json      { add_header Cache-Control "no-store"; }
-  location = /index.html       { add_header Cache-Control "no-store"; }
-  location /assets/            { add_header Cache-Control "immutable, max-age=31536000"; }
-  location /                   { try_files $uri $uri/ /index.html; }
-  location = /healthz          { access_log off; return 200 "ok\n"; }
+```nginx
+server {
+  listen 8080;                     # unprivileged; never 80 under the restricted SCC
+  root /usr/share/nginx/html;
+  index index.html;
+
+  location = /config.json { add_header Cache-Control "no-store" always; try_files $uri =404; }
+  location = /index.html  { add_header Cache-Control "no-store" always; }
+
+  # quoted: an unquoted {12} is read as a block opener by nginx
+  location ~* "\.[0-9a-f]{12}\.(js|css)$" {
+    add_header Cache-Control "immutable, max-age=31536000" always;
+  }
+
+  location /        { try_files $uri $uri/ /index.html; }
+  location = /healthz { access_log off; add_header Content-Type text/plain; return 200 "ok\n"; }
 }
 ```
 
 Never `listen 80` in the image: OpenShift runs with an arbitrary UID and cannot bind < 1024 without a capability grant that the SCC will refuse.
+
+The cache rule is deliberately narrowed to **fingerprinted** filenames. `app.js`
+and `app.css` are unhashed in source and rewritten to `app.<12-hex>.js` /
+`app.<12-hex>.css` by `build.js`; an earlier blanket rule served `app.css`
+immutable forever, so a stylesheet change never reached a browser that had already
+loaded it.
 
 ## 7. Probes
 
@@ -1127,12 +1210,16 @@ The probes are intentionally trivial: the frontend has no dependencies, and a de
 ## 8. CSP and security headers
 
 ```nginx
-add_header Content-Security-Policy "default-src 'self'; connect-src 'self' wss://ws.fire-watch.example.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" always;
+add_header Content-Security-Policy "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 ```
 
-`connect-src` must list the gateway origin explicitly, otherwise the browser silently blocks the WebSocket.
+The manifest sets `connect-src 'self' ws: wss:` because the gateway origin is
+supplied at runtime in `config.json` (and may be a NodePort/`resolveWsHostFromPage`
+host). A deployment that pins one `wsUrl` can narrow `connect-src` to that origin;
+whatever is configured must allow the WebSocket scheme, or the browser silently
+blocks the socket.
 
 The CSP has one constraint for theming: `data-theme` is an attribute, not inline style, so it needs no `script-src` or `style-src` relaxation. `style-src 'unsafe-inline'` is already present and is required by React's inline styles, not by the theme.
 
@@ -1161,15 +1248,27 @@ Theme and row-colour preferences survive a pod replacement: they are in `localSt
 ## Event Storm tab
 
 A board tab listing the breaching `(device, eventKey)` pairs recorded by the
-http-ingress storm protection. Columns: **Device**, **Event key**, **Configured**
-(`limit / windowMs` recorded at breach time), **Peak**, **Shed**, **Last breach**.
-Backed by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
-`FW_STORM_RECORD_TTL_MS` TTL). Has its own tab badge (number of breaching pairs)
-and a Refresh button; fetched when the tab is selected and re-fetched on re-click.
+http-ingress storm protection ([http-ingress.md](http-ingress.md) §5.1). Columns:
+**Device**, **Event key**, **Configured** (`limit / windowMs` recorded at breach
+time), **Peak**, **Shed**, **Last breach**, **Action** (`Dismiss` button). Backed
+by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
+`FW_STORM_RECORD_TTL_MS` TTL, default 1 h). Has its own tab badge (number of
+breaching pairs) and a `Refresh` button; fetched when the tab is selected, on every
+entry and on re-click.
+
 The badge is pushed by the gateway (`op: stormSummary`, polled every
-`FW_STORM_PROBE_MS`, plus `hello.stormCount`/`hello.stormLatest`), so it updates without
-selecting the tab. While a breach exists and the newest `lastBreachAt` is less than
-10 minutes old, the **Event Storm** tab label is red and blinks (`.storm-alert`);
-dismissing all breaches or letting the last breach age past 10 minutes stops it.
-Each row has a **Dismiss** button (also in the right-click menu) sending
-`op: dismissStorm`; a `stormDismissed` broadcast removes it from other open boards.
+`FW_STORM_PROBE_MS`, plus `hello.stormCount`/`hello.stormLatest`), so it updates
+without selecting the tab. While a breach exists and the newest `lastBreachAt` is
+less than 10 minutes old, the **Event Storm** tab label is red and blinks
+(`.storm-alert`, checked on a 5 s clock so it stops on its own when the breach ages
+past 10 minutes); dismissing all breaches stops it immediately. This is the
+"smoking gun" for whether a storm is still ongoing: `Last breach` is the newest
+shed for that pair, `Shed` accumulates the shed events and `Peak` is the highest
+counter observed.
+
+Each row has a **Dismiss** button (also in the right-click menu, danger styled)
+sending `op: dismissStorm` with `{hash}`; the gateway deletes `storm:rec:<hash>`
+and the `storm:<hash>` window counter, replies `op: stormDismissed` and broadcasts
+it so other open boards remove the row too. The tab is not included in the
+selection/ack/close/delete machinery; Event Storm is not affected by the Open
+alerts / All events selections.

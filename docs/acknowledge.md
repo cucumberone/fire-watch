@@ -32,22 +32,25 @@ Two fields on the existing alert hash, so no new keyspace and no new TTL policy:
 
 ## 3. Protocol
 
-Two new client frames and two new server frames, on the existing WebSocket. No new Route, no new service, no CORS.
-
-Client → server:
+Client → server on the existing WebSocket (no new Route, no new service, no CORS).
+The `key` is always the **bare 32-hex record key**, never the legacy
+`source:type` form:
 
 ```json
-{ "op": "ack",    "key": "core-sw-07:link.down", "by": "gunnar" }
-{ "op": "alerts", "keys": ["core-sw-07:link.down", "edge-gw-01:power.fault"] }
+{ "op": "ack",    "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "by": "gunnar" }
+{ "op": "alerts", "keys": ["9f2b8c1e4d7a83be5c61024ffa9d3e07"] }
 ```
 
 Server → client:
 
 ```json
-{ "op": "alert",  "key": "core-sw-07:link.down", "ack": { "by": "gunnar", "at": 1762699200000 } }
-{ "op": "alerts", "alerts": [ { "key": "core-sw-07:link.down", "ack": { "by": "gunnar", "at": 1762699200000 } } ] }
+{ "op": "alert",  "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "ack": { "by": "gunnar", "at": 1762699200000 } }
+{ "op": "alerts", "alerts": [ { "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "ack": { "by": "gunnar", "at": 1762699200000 } } ] }
 { "op": "error",  "code": "no_such_alert", "message": "that alert no longer exists" }
 ```
+
+`op: alerts` returns only the keys that actually have an ack — a key with no ack
+is omitted from the reply, and the client treats its absence as un-acked.
 
 Error codes: `bad_op`, `bad_key`, `bad_keys`, `too_many_keys`, `no_such_alert`, `ack_failed`, `alerts_failed`.
 
@@ -66,7 +69,7 @@ flowchart LR
   G2 -->|op: alert + ack| B2[every browser]
 ```
 
-The gateway gained exactly one write: a named `ackAlert(hashKey, by, now, ttl)` method that runs a fixed Lua script. It is not a general write escape hatch — `valkey.js` still has no `set`, `del` or generic `eval`, so it cannot be used to modify events or indexes ([websocket-server.md](websocket-server.md) §5).
+The ack path gained one narrow method: a named `ackAlert(hashKey, by, now, ttl)` that runs a fixed Lua script. It is not a general write escape hatch — the gateway's other writes are explicitly named methods (close, delete, journal, config, storm dismiss), each with its own validation and fixed command shape, and none lets a client send arbitrary commands ([websocket-server.md](websocket-server.md) §5).
 
 Four properties of that Lua, each deliberate:
 
@@ -97,7 +100,7 @@ The fold (`event-fold.lua`) is the only writer of alert state, and it clears `ac
 | Path | Why |
 |---|---|
 | retirement (`CLOSE` / `HARMLESS`) | the episode is over, so the claim on it is over |
-| `fresh == 1` (a genuinely new occurrence after the dedup window) | this is a new episode and a new decision for a human to make |
+| a new episode starts (first occurrence, or a re-fire after retirement) | this is a new decision for a human to make; the fold's `episode_started` branch removes both fields |
 
 Without the second `HDEL` the feature is actively dangerous: an operator acks a flapping link, it stops, it comes back six hours later, and the row reappears still marked *"acked by alice"* with nobody looking at it. That is a silent, plausible-looking lie on the screen — the worst failure mode this feature can have.
 
@@ -118,7 +121,11 @@ The action is a **right-click menu item**, not a button in the row. The `Ack` co
 | Where | Target key |
 |---|---|
 | Open alerts row | that row's record key |
-| All events row | the record key that row belongs to |
+| All events row | (Close/Delete/Journal/Information only — no Acknowledge item) |
+
+Live events and History rows are read-only; Event Storm rows offer Dismiss and
+Information. The inspector's Journal item appears on Open alerts, All events and
+History rows, since all three carry a record key.
 
 Both entry points resolve to the same bare key and the same `op: ack` frame, so they
 cannot behave differently. The key is carried on every frame and every query reply —
@@ -129,15 +136,16 @@ Why a menu rather than a button:
 
 - acknowledging is a one-way claim on the episode, so it should not be one stray click away in a dense table
 - the menu already opens on every row and already shows the record, so the action sits beside the evidence for it
-- it keeps the alert table at 7 columns
+- it keeps the alert table at 6 fixed columns (Severity, First occurrence, Last occurrence, Count, Summary, Ack) plus any enriched columns the operator enables
 
 An already-acked alert still shows the item, disabled and labelled `Acked by <name>`, so the menu does not change shape between rows.
 
 ### 8.1 Close, and bulk actions
 
-The menu carries **Acknowledge**, **Close** and **Information**. Close is an
-operator-initiated retirement, and it ends in the *same state a CLEAR event from
-the source produces* — because it IS an event.
+The Open alerts menu carries **Acknowledge**, **Close**, **Journal** and
+**Information**; the All events menu carries **Close**, **Delete**, **Journal** and
+**Information**. Close is an operator-initiated retirement, and it ends in the *same
+state a CLEAR event from the source produces* — because it IS an event.
 
 **The gateway injects a real event** into the ingest stream
 ([event-lifecycle.md](event-lifecycle.md) §8.2); the worker then retires the record
@@ -157,49 +165,51 @@ Every one of those is the fold's own logic, unchanged. That is the point: there 
 no separate "operator close" write any more, so there is no second definition of
 what closed means.
 
-**Correlation is automatic.** The injected event echoes the closed record's
-`source` and `payload.msg` verbatim, so it hashes onto the SAME condition key. No
-key is passed between two writes, so nothing can disagree about which alert was
-retired — the property that made the old two-write version fragile.
+**Correlation is automatic.** The injected event carries the record's own `key`
+when the record was keyed by an identifier policy, and otherwise echoes `source`
+and `payload.msg` verbatim so it hashes onto the same condition key. The close
+therefore retires exactly the record that was clicked, whatever key rule is in
+force.
 
 **The badge says `CLOSED`, not `CLEAR`.** `payload.EVT_Severity` is `CLOSED` for an
 operator close, so a human-ended incident is distinguishable from one the
 monitoring resolved. Both render green, both are retirements.
 
-**Already-closed alerts.** A second operator clicking Close on a record that is
-already retired gets `status: 'already'` from the direct-write check, and the first
-close wins — nobody overwrites the record of who actually closed it.
+**Already-closed alerts.** The injected-event path does not special-case a record
+that was already retired: the close event folds idempotently and the row stays
+retired. Only the direct-write fallback (`closeAlert`) returns `status: 'already'`
+(with the original author and timestamp) and refuses to overwrite it.
 
 **Stream append refused.** The append waits for a replica (`WAIT`). If either step fails, the gateway falls
 back to the direct write (`closeAlert`) so an operator can still clear an incident;
 that path is logged at `warn` because it is the only case where a close leaves no
 event behind ([event-lifecycle.md](event-lifecycle.md) §8.2.3).
 
-**Already-closed alerts.** A second operator clicking Close gets
-`status: 'already'` plus the original author and timestamp. The first write wins;
-nobody overwrites the record of who actually closed it.
-
-The broadcast is two frames: `op: alert` with `applied: 3` (retire the row, the
-same frame a source CLOSE produces) and `op: event` with `applied: 3` (show the
-CLEAR in the live tail). The client also marks its query-backed views stale, so it
-re-fetches on next open rather than after every single close in a bulk action.
+The gateway confirms the row immediately with `op: alert` `applied: 3` and
+broadcasts the close to other pods; the injected event then travels through the
+worker, which fans out its own `op: event` and `op: alert` frames. Clients that
+already removed the row ignore the repeat. Query-backed views (All events, History)
+are marked stale rather than re-fetched per close in a bulk action.
 
 **Bulk actions.** Rows select with a plain click, `Shift+click` for a range and
-`Ctrl/Cmd+click` to toggle, and a selection bar offers `Acknowledge N` and
-`Close N`. Three rules:
+`Ctrl/Cmd+click` to toggle; there is deliberately **no selection bar** — right-click
+inside the selection opens the menu acting on all selected rows, labelled with the
+count (`Acknowledge 3`, `Close 3`, `Delete 3 events`). Three rules:
 
-- Bulk sends **one frame per key**, not a batched op. A batch would need its own
-  partial-failure semantics ("3 of 5 closed, 1 already gone, 1 expired") for no
-  gain: the per-key writes are already cheap.
+- Ack and close send **one frame per key**, not a batched op (the client paces them
+  at `FRAME_BUDGET_PER_SEC` for very large selections). A batch would need its own
+  partial-failure semantics for no gain.
 - `Acknowledge` is **disabled** when every selected alert is already acked, and
   the label says how many are actually claimable — a range select can include
   rows another operator already took.
 - Selection is filtered to keys **still on the board** before sending, so a bulk
   action never fires at an alert a source closed mid-selection.
 
-Right-clicking inside a multi-row selection targets the whole selection; outside
-it, targets that row alone. Otherwise the menu would contradict what the board
-shows as selected.
+Delete is the exception: a multi-row delete is ONE `op: delete` frame carrying
+`ids` (up to 1000), so the gateway audits and deletes in batches instead of N
+round trips. Right-clicking inside a multi-row selection targets the whole
+selection; outside it, targets that row alone. Otherwise the menu would contradict
+what the board shows as selected.
 
 ## 9. Verification
 ```bash
@@ -246,15 +256,16 @@ delete, kept for older clients).
 ### 10.1 What it does, and what it cannot undo
 
 ```text
-HSET hist:<delete-id>                   the AUDIT ROW, written first
-ZADD idx:history <ts> <delete-id>
+HSET hist:delete-<key>-<ms>             the AUDIT ROW, written first
+ZADD idx:history <ms> delete-<key>-<ms>
 DEL  event:<key>                        the record
-ZREM idx:event:all idx:event:open idx:event:closed  its index members
+ZREM idx:event:all idx:event:open idx:event:closed idx:source:<device>
+                                        its index members
 ```
 
-For a batch, all audit rows are written before any record is deleted. The client
-coalesces the incoming `deleted` frames into one state update so a bulk delete of
-N rows is one React render, not N.
+For a batch, all audit rows are written before any record is deleted (in chunks of
+200). The client coalesces the incoming `deleted` frames into one state update so a
+bulk delete of N rows is one React render, not N.
 
 **The audit row comes first, and aborts the delete if it fails.** A delete is the
 one operation that never enters the worker pipeline — the record is destroyed, so no
@@ -274,7 +285,7 @@ What it does **not** touch, and why:
 
 | Not touched | Reason |
 |---|---|
-| `event:<key>` and its `count` | The fold owns that number. A second writer decrementing it would race the fold and produce a count that disagrees with the stored state. The row's count therefore still includes the deleted event until the next fold write — an honest visible artefact rather than a silent corruption. |
+| Any other record's `count` | There is one record per condition, so deleting the record removes its count with it. The fold owns `count`; a second writer decrementing it would race the fold. |
 | `journal:{key}` | Keyed by the record, and a LIST beside it rather than fields on it. The fold owns the hash and rewrites it atomically, so the notes live elsewhere and survive a record delete ([journal.md](journal.md) §2.1). |
 | The ingest stream | Nothing to touch: an entry is removed from `fw:stream:ingest` as soon as it has been folded. Only an arrival still in the backlog at delete time would re-create the record when it is processed. |
 | The Valkey AOF | Every pod's append log still holds the write that created the record until its next `BGREWRITEAOF`, which now happens at 32 MB of growth rather than on a clock — so the window is bounded by write volume, not time. AOF replay after a crash inside that window can therefore resurrect a just-deleted record ([valkey.md](valkey.md) §4.2). |
@@ -292,22 +303,20 @@ what they name:
 |---|---|
 | ack | two fields on the hash; the row keeps firing, marked as claimed |
 | close | `state=closed`, and the key moves from the open index to the closed one |
-| delete | the hash and its three index members are removed |
+| delete | the hash and its members in `idx:event:all`, `idx:event:open`, `idx:event:closed` and `idx:source:<device>` are removed |
 
 There is no ambiguity to resolve by naming an event id, because there is no longer a
-separate per-delivery object to name ([valkey.md](valkey.md) §2).
+separate per-delivery object to name ([valkey.md](valkey.md) §2). Delete removes the
+record hash plus its members in the global, open, closed and per-device indexes
+(`DEL` + `ZREM` in one pipeline per 200 keys).
 
-The UI confirms before sending: a `window.confirm()` naming the id, deliberately
-not a styled dialog, because a destructive action must not be dismissible by an
-accidental outside click and must not look like the menu item above it. The menu
-item itself is styled red (`inspector-danger`) for the same reason.
-
-`op: delete` appears **only on event rows** (All events). Not on Open alerts.
+`op: delete` appears **only on event rows** (All events). Not on Open alerts, Live events, History or Event Storm.
 
 | Row | Close | Delete |
 |---|---|---|
 | Open alerts | retire the condition | **not offered** |
 | All events | retire the condition this row is | remove the record (it disappears from every tab) |
+| Live events / History / Event Storm | **not offered** (diagnostic/read-only views) | **not offered** |
 
 **Why an alert row has no Delete.** It was offered there for a while, scoped to
 `a.event.id` — the newest record behind the row. It worked, and it was still wrong:

@@ -23,14 +23,14 @@
     "EVT_Device": {
       "type": "string",
       "title": "Device/server/host that event is about",
-      "description": "Becomes the alert's source, so device + EVT_EventKey identifies the alert.",
+      "description": "Becomes the record's source. Device + EVT_Summary is the default record key; device + EVT_EventKey is the storm-protection pair.",
       "default": "",
       "examples": ["test-device-name"]
     },
     "EVT_EventKey": {
       "type": "string",
       "title": "EventKey needed to ensure automations, ownership, handling etc.",
-      "description": "Becomes the alert's type. Device + EventKey is the alert identity.",
+      "description": "Becomes the record's type (shown and filtered on). It is unique per device rather than globally and is not part of the default record key.",
       "default": "",
       "examples": ["EVT_KEY123ABC"]
     },

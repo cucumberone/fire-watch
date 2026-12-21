@@ -144,7 +144,7 @@ the contract in one place.
 | `event:<32 hex>` | hash | the WHOLE record: payload fields, `state`, `severity`, `count`, `firstSeen`, `lastSeen`, `lastId`, `eventId`, ack/closure fields, `watermark` | 7d (rolling) |
 | `idx:event:open` | zset | member = bare key, score = last activity ms. The open set, so a client can be given a snapshot without `SCAN event:*` ([websocket-server.md](websocket-server.md) §3.1) | members removed by the fold on retirement |
 | `idx:event:all` | zset | member = bare key, score = **arrival** timestamp ms (`brokerTs`). The global timeline, written in the same step as the per-device index so it can never be missing a record that index has. Backs the All Events tab, which cannot be answered from `idx:source:*` without a SCAN | 7d, via the worker's index prune |
-| `idx:event:closed` | zset | member = bare key, score = `closedAt` ms. The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two. Removed again when a condition re-opens ([frontend.md](frontend.md) §5.6) | 7d, via the worker's index prune |
+| `idx:event:closed` | zset | member = bare key, score = `closedAt` ms. The retired set, written by the same fold call that removes the key from the open index, so a key is in at most one of the two. Removed again when a condition re-opens; the State chip on All events is in [frontend.md](frontend.md) §5.5 | 7d, via the worker's index prune |
 | `idx:source:{device}` | zset | member = bare key, score = `brokerTs` ms. Per-device timeline for the filtered tail | 7d, via the worker's index prune |
 
 **There is no fingerprint key and no second record key.** The record used to be two
@@ -420,7 +420,7 @@ Not every duplicate is a redelivery of the same entry:
 
 | Duplicate | Same entry ID? | Result |
 |---|---|---|
-| Worker crash after the fold, before `XACK`+`XDEL` | yes | watermark returns `0`; entry removed; one extra `hist:` row |
+| Worker crash after the fold, before `XACK`+`XDEL` | yes | watermark returns `0`; entry removed; the `hist:` row for the entry is overwritten with the same content (same entry id), not duplicated |
 | `XACK`+`XDEL` `MULTI` failed after the writes | yes | same |
 | nginx re-POSTs after a 503 whose `EXEC` had succeeded (`WAIT` short) | **no** — a new `XADD` | a new arrival on the same condition key: `count` +1, `lastSeen` moves; never a second record |
 | Producer re-sends the same event | no | same as above |
@@ -464,24 +464,26 @@ Why it is done that way:
 | | |
 |---|---|
 | **One code path** | A closure a human made and a closure a source reported go through the same fold. A second, special-cased write is a second definition of "closed", and the two drift. |
-| **It correlates for free** | The injected event echoes the record's own `source` and `payload.msg`, so it hashes onto the SAME condition key ([valkey.md](valkey.md) §2). No key is passed between the two writes, so nothing can disagree about which alert was retired. |
+| **It correlates for free** | The injected event carries the record's own bare `key` when the record has one (the identifier-policy case), and otherwise echoes `source` and `payload.msg` so it hashes onto the same condition key ([valkey.md](valkey.md) §2). Either way it retires the record that was clicked. |
 | **It is a real record** | The closure appears in All events and in History (as its own delivery, `src operator` on the stream entry) — so "who ended this, and when" is answerable from storage rather than from a transient frame. |
 | **Durability** | The `XADD` succeeded and `WAIT` saw a replica acknowledge before the operator is told it worked — the same rule as the ingress 202. |
 
 ### 8.2.1 The two fields that must not be reworded
 
-The record key is
+The default record key is
 
 ```text
 event:<sha256(EVT_Device + 0x1f + EVT_Summary)[0:32]>
 ```
 
-so the injected event must carry the closed record's `source` and `payload.msg`
-**verbatim**. Re-deriving either one — trimming it, re-casing it, prefixing it with
-"Closed:" so it reads nicely — would hash to a DIFFERENT key and open a second
-condition instead of retiring the one the operator clicked. `operatorCloseEvent()`
-in `services/ws-gateway/src/ack.js` is the only place that builds this event, and
-its tests assert the echo.
+so for a condition-keyed record the injected event must carry the closed record's
+`source` and `payload.msg` **verbatim**. Re-deriving either one — trimming it,
+re-casing it, prefixing it with "Closed:" so it reads nicely — would hash to a
+DIFFERENT key and open a second condition instead of retiring the one the operator
+clicked. For a record keyed by an operator's identifier policy, the injected event
+instead carries the record's own 32-hex `key`, which the worker uses directly.
+`operatorCloseEvent()` in `services/ws-gateway/src/ack.js` is the only place that
+builds this event, and its tests assert all of that.
 
 ### 8.2.2 `CLOSE` on the wire, `CLOSED` on the badge
 
@@ -522,7 +524,7 @@ than a steady state.
 |---|---|
 | `0` | history only — do **not** touch alert state or counts |
 | `1` | new occurrence — update the row, take the server's `count`, move `lastSeen` |
-| `2` | retired — was "coalesced". Clients treat it as `1` so a gateway on the previous build cannot freeze a row mid-rollout |e an entry |
+| `2` | legacy alias for `1` — was "coalesced". Clients treat it as `1` so a gateway on the previous build cannot freeze a row mid-rollout |
 | `3` | closed — remove the alert row |
 
 A UI that ignores `applied` will show alerts closing and immediately reopening (stale CLOSE, §4) and will show a permanently-firing alert with a count that increments 1 000 times a minute (§5.4). Both are fixed by honouring the code.

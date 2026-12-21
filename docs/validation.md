@@ -14,7 +14,7 @@ vk() { kubectl -n fire-watch exec valkey-0 -c valkey -- sh -c "valkey-cli -a \"\
 - 3 healthy worker nodes, each able to host every pod (check `allocatable` vs the sums in [sizing.md](sizing.md) §3; Valkey needs a 52Gi limit, and 128 GiB nodes are required to reschedule it after a node loss)
 - all components at 3 replicas, all probes green
 - a load generator posting a steady, identifiable stream through nginx → http-ingress (1 000 events/min with monotonic ids, matching the sizing baseline), recording every response code
-- a storm injector able to sustain 500 evt/s for one hour, to validate headroom ([sizing.md](sizing.md) §2.3)
+- a storm injector able to sustain 500 evt/s for one hour, to validate headroom ([sizing.md](sizing.md) §2.3). With ingress storm protection enabled the default is 100 events per `(device, eventKey)` per 1 s window; a single-pair 500/s injector is therefore expected to get `429 storm_shed` after ~100 events — use many pairs or set `FW_STORM_ENABLED=false` on a non-production test deployment for the capacity drill
 - a recorded baseline: `ZCARD idx:event:all`, `XLEN fw:stream:ingest`, `XINFO GROUPS fw:stream:ingest`, `XLEN fw:stream:dlq`, AOF file listing on every Valkey pod
 
 The invariant every drill checks: **every event answered 202 ends up folded into a record** — the generator's 202 count equals the sum of arrivals the records account for, and nothing answered 503 is counted until nginx's retry is answered 202.
@@ -57,7 +57,7 @@ Cordon and drain one node while load runs.
 
 | Expected | Proof |
 |---|---|
-| PDBs block simultaneous eviction (valkey needs 2, sentinel 2, ingress 2, gateway 2, frontend 2) | drain waits rather than evicting a second member at once |
+| PDBs block simultaneous eviction (valkey needs 2, sentinel 2, ingress 2, gateway 2, frontend 2; bridge and worker need 1) | drain waits rather than evicting a second member at once |
 | All **non-Valkey** pods rescheduled onto the remaining 2 nodes | `get pods -o wide` shows new nodes |
 | The Valkey pod reschedules onto a survivor (128 GiB nodes hold two 52Gi pods); on smaller nodes it stays **Pending** ([sizing.md](sizing.md) §3.3) | `get pods` shows either a new node assignment or `Pending` with `Insufficient memory` |
 | Writes continue while only 2 Valkey pods run | master keeps a replica, `connected_slaves:1`, ingress keeps answering 202 (`min-replicas-to-write 1`) |
@@ -135,7 +135,7 @@ These prove the severity model in [event-lifecycle.md](event-lifecycle.md) survi
 | 6.10 | Run 1 000 evt/min from one permanently-faulted source for 24h | ONE row for that key, `count` grows per arrival | `SCAN event:*` count is the number of distinct conditions, not millions |
 | 6.11 | POST two CRITICALs that differ only in `EVT_Summary` wording | **two** records | different key — the trade-off this design accepts ([valkey.md](valkey.md) §2.3) |
 | 6.12 | Re-append an entry (new `XADD`) instead of leaving it pending | it gets a new, newer timestamp and counts as a new arrival — **this must fail a review**, not a test | verify no code path re-appends; retries use the PEL only |
-| 6.13 | Kill a worker between the fold write and the `XACK`+`XDEL`, repeatedly | no duplicate records, no duplicated alert transitions, `count` unchanged by the redelivery; History shows one extra row per redelivery | `DBSIZE` stable; watermark unchanged on the redelivery |
+| 6.13 | Kill a worker between the fold write and the `XACK`+`XDEL`, repeatedly | no duplicate records, no duplicated alert transitions, `count` unchanged by the redelivery; the `hist:` row for that entry is rewritten with the same content (same entry id), not duplicated | `DBSIZE` stable; watermark unchanged on the redelivery; `ZCARD idx:history` unchanged |
 | 6.14 | Make `WAIT` return short after a successful `EXEC` (e.g. pause the replica), let nginx retry | the batch is in the stream twice (two entry IDs); each arrival counted once — `count` +2, still one record | expected behaviour ([event-lifecycle.md](event-lifecycle.md) §7) |
 
 ### 6a. Payload compression
@@ -147,7 +147,7 @@ These prove the severity model in [event-lifecycle.md](event-lifecycle.md) survi
 | 6a.3 | Round-trip: decompress the stored value and compare with the original | byte-identical `msgc` | `gunzip` output diffed against the producer's string |
 | 6a.4 | Inspect a stream entry (during a backlog) or a DLQ entry | the `evt` field is **plain** JSON, never compressed | `XRANGE` shows readable JSON |
 | 6a.5 | Corrupt one stored `msgc` (flip a byte after the gzip header) | the UI renders `[undecodable payload]` and the alert row **remains visible** with severity and timestamps intact | browser check; no blank row, no console-crashing error |
-| 6a.6 | Store a `msgc` that expands beyond `FW_MSG_MAX_BYTES` | decoding truncates at the cap with a marker | output length is capped; no OOM in the browser tab |
+| 6a.6 | Store a `msgc` that expands beyond `MSG_MAX_BYTES` | decoding truncates at the cap with a marker | output length is capped; no OOM in the browser tab |
 
 ## 7. Rolling updates
 
@@ -177,7 +177,7 @@ These prove the severity model in [event-lifecycle.md](event-lifecycle.md) survi
 The deployment is acceptable only when:
 
 - [ ] every scenario in §1–§4.1 passes without manual intervention, and the §4.2 window is measured and recorded
-- [ ] every check in [fault-tolerance.md](fault-tolerance.md) §7 passes: replica counts, **required** anti-affinity actually spread, PDBs present on all 7 workloads, the ingest group exists with nothing stuck pending, Sentinel epochs agree and are non-zero, Sentinel can authenticate, `maxmemory-policy = noeviction`, exactly one bridge holds the lease, `valkey` has exactly one endpoint
+- [ ] every check in [fault-tolerance.md](fault-tolerance.md) §7 passes: replica counts, **required** anti-affinity actually spread, PDBs present on all 7 core workloads, the ingest group exists with nothing stuck pending, Sentinel epochs agree and are non-zero, Sentinel can authenticate, `maxmemory-policy = noeviction`, exactly one bridge holds the lease, `valkey` has exactly one endpoint
 - [ ] §5.1 passes: the ingress **never** answers 202 while no replica can acknowledge ([http-ingress.md](http-ingress.md) §3)
 - [ ] §1.3 and §5.6 pass: a killed worker's entries are claimed and folded exactly once into state
 - [ ] every scenario in §6 passes, in particular §6.3: **a retried CLOSE never retires a newer CRITICAL/FATAL** ([event-lifecycle.md](event-lifecycle.md) §4–5)

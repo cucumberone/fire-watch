@@ -21,7 +21,7 @@ Implemented in [services/worker](../services/worker/); the stream handling is [`
 ## 2. Responsibilities
 
 1. Resolve the Valkey master through Sentinel; open **two** connections: a dedicated one for `XREADGROUP ... BLOCK` (it holds the socket for up to `FW_STREAM_BLOCK_MS`) and a shared one for the fold writes, `XACK`/`XDEL` and the DLQ.
-2. Ensure the consumer group: `XGROUP CREATE fw:stream:ingest workers 0 MKSTREAM`. From `0`, so nothing appended before the group existed is skipped; `BUSYGROUP` is ignored; a later `NOGROUP` (stream key lost, e.g. a lab `FLUSHALL`) recreates it.
+2. Ensure the consumer group: `XGROUP CREATE fw:stream:ingest workers 0 MKSTREAM`. From `0`, so nothing appended before the group existed is skipped; `BUSYGROUP` is ignored; a later `NOGROUP` (stream key lost, e.g. a test-cluster `FLUSHALL`) recreates it.
 3. Read: `XREADGROUP GROUP workers <POD_NAME> COUNT 32 BLOCK 5000 STREAMS fw:stream:ingest >`. The entries of a batch are processed concurrently.
 4. Parse the `evt` field and validate the envelope, including `severity`.
 5. Compute `brokerTs` = the ms part of the entry ID (`<ms>-<seq>`, assigned by the master at `XADD`) — `entryTsMs()` in [`event.js`](../services/worker/src/event.js) ([event-lifecycle.md](event-lifecycle.md) §2).
@@ -55,7 +55,7 @@ Why there is no audit copy any more: the stream entry and the record live in the
 
 A worker failure **after** the fold write but **before** the `XACK`+`XDEL` leaves the entry pending, and it is delivered again — to this worker after `FW_RETRY_MS`, or to another via `XAUTOCLAIM`. That is safe by construction, and it is the exact scenario the design was built for:
 
-1. A redelivered entry keeps its **entry ID**, so the same `brokerTs`, and the same entry id. The fold's `(ts, entry id)` watermark already holds that pair, so it returns `applied 0` and **nothing moves** — no count, no index change, no live frame. The entry is still `XACK`+`XDEL`'d, because an entry that can never apply must not loop forever. The `hist:` fork runs again, so a redelivery is **two history rows** — deliberately ([history.md](history.md)).
+1. A redelivered entry keeps its **entry ID**, so the same `brokerTs`, and the same entry id. The fold's `(ts, entry id)` watermark already holds that pair, so it returns `applied 0` and **nothing moves** — no count, no index change, no live frame. The entry is still `XACK`+`XDEL`'d, because an entry that can never apply must not loop forever. The `hist:` fork runs again with the SAME entry id, so it overwrites the same `hist:` hash rather than adding a second row — the audit trail is keyed per stream entry, not per processing attempt ([history.md](history.md)).
 2. The index write is idempotent (`ZADD` on a repeated member only moves its score), so a replay produces identical state.
 3. The fold is an atomic Lua script, so two workers racing on the same key converge on the highest timestamp.
 
@@ -108,9 +108,10 @@ Fold return codes, forwarded as `applied`:
 
 Duplicate processing produces no duplicate state. The one non-idempotent step is
 `PUBLISH` (a duplicate would double-render in the UI). Mitigation: each gateway keeps
-an in-process LRU of the last 10 000 `id@brokerTs` pairs and drops repeats. It is
-deliberately **not** a Valkey write — gateways have no write access
-([websocket-server.md](websocket-server.md) §5).
+an in-process LRU of the last 10 000 frames keyed on `id|deliveryId|applied`
+(`deliveryId` is the stream entry id, falling back to `brokerTs`) and drops repeats.
+It is deliberately **not** a Valkey write. (The gateway does have narrow named writes
+for operator actions, but no read-side dedup state in Valkey.)
 
 ## 3.1 Repeated conditions: one record, the repeat folded in
 
@@ -156,7 +157,7 @@ were unlistable.
 2. `SCAN idx:source:*` — never `KEYS`, which blocks the whole keyspace and would stall
    every reader on the node
 3. for each source index, `missingFromGlobal` (a pure, tested function)
-4. `MGET` each candidate for its `brokerTs` and `ZADD` it at that score
+4. pipeline `HMGET <candidate> brokerTs` (chunked) and `ZADD` it at that score
 
 Score is the **record's** stream arrival time, never "now": scoring now would put a
 week-old event at the top of the All events list, which is worse than leaving it out.
@@ -335,7 +336,7 @@ master resolving correctly throughout.
 | Requests | 100m CPU, 256Mi RAM | I/O-bound |
 | Limits | 500m CPU, 512Mi RAM | JSON parse + a few network round trips |
 | Expected throughput | ~1 000–3 000 msg/s per pod at 2 KiB payload | 1 000/min sustained with 500/s storms is met by a single pod; 3 replicas exist for H/A, not capacity ([sizing.md](sizing.md) §1) |
-| HPA (later) | 3..12 on `redis_stream_length{stream="fw:stream:ingest"}` | scale on backlog, not CPU |
+| HPA (later) | scale on `redis_stream_length{stream="fw:stream:ingest"}` (not implemented) | scale on backlog, not CPU |
 
 ## 9. Configuration
 
@@ -359,6 +360,12 @@ master resolving correctly throughout.
 | `FW_INDEX_PRUNE_EVERY` | Deployment env | `1000` — writes per source between `ZREMRANGEBYSCORE` prunes ([architecture.md](architecture.md) §6.2) |
 | `FW_COMPRESS_MIN` | Deployment env | `1024` — gzip a payload field only if its UTF-8 length ≥ this ([payload-and-compression.md](payload-and-compression.md) §7) |
 | `FW_COMPRESS_LEVEL` | Deployment env | `6` — gzip level |
+| `FW_INDEX_RECONCILE` | Deployment env | `1` — reconcile `idx:event:all` against per-source indexes at boot; `0` disables |
+| `FW_INDEX_RECONCILE_MAX` | Deployment env | `50000` — cap on the boot reconcile read |
+| `FW_FOLD_SCRIPT` | Deployment env | `/opt/fold/event-fold.lua` |
+| `FW_FOLD_RELOAD_MS` | code default | `60000` — how often the script file is re-checked |
+| `FW_HEALTH_PORT` | code default | `8080` — `/healthz`, `/livez`, `/metrics` |
+| `FW_LOG_LEVEL` | Deployment env | `info` |
 
 `.gitignore` must exclude any `.env`, `*.pem`, `*.key`, `secrets/`.
 

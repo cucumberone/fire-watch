@@ -11,7 +11,7 @@ Verification of every component against R3 (**100% H/A, 3 replicas on different 
 | http-ingress | ✓ | ✓ required | ✓ nginx retries | ✓ | n/a stateless; refuses with 503 when Valkey refuses | **PASS** |
 | Ingest stream (`fw:stream:ingest`) | lives in Valkey | — | ✓ PEL + `XAUTOCLAIM` | ✓ replicated | ✓ inherits Valkey's gates | **PASS** after §3.1, §3.8 |
 | Valkey | ✓ | ✓ required | ✓ (writes continue with 1 replica) | ✓ (master failover) | ✓ engine + `WAIT` + routing gate | **PASS** after §4 (residual window stated) |
-| Redis Sentinel | ✓ | ✓ required | ✓ | ✓ 2/3 quorum | ✗ **broken by `emptyDir`** | **FAIL** → fixed §3.2 |
+| Valkey Sentinel | ✓ | ✓ required | ✓ | ✓ 2/3 quorum | ✗ **broken by `emptyDir`** | **FAIL** → fixed §3.2 |
 | Workers | ✓ | ✓ required | ✓ | ✓ | n/a stateless | **PASS** after §3.3 |
 | WS gateway | ✓ | ✗ **preferred only** | ✓ | ✗ possible total outage | n/a stateless | **FAIL** → fixed §3.4 |
 | Frontend | ✓ | ✗ **preferred only** | ✓ | ✗ possible total outage | n/a stateless | **FAIL** → fixed §3.4 |
@@ -24,10 +24,10 @@ Verification of every component against R3 (**100% H/A, 3 replicas on different 
 | D1 | A delivery limit on ingest retries (first `x-delivery-limit: 10` on the former broker queue) | **CRITICAL** | **Silent data loss.** A Valkey outage longer than N retries dead-letters events that were never written. Directly violates R1. |
 | D2 | Sentinel uses `emptyDir` for `sentinel.conf` | **CRITICAL** | Restarted sentinels lose `config epoch`, `known-sentinels` and `known-replicas`. Two restarted sentinels can authorise a failover with a stale epoch → **the exact split-brain the quorum was meant to prevent**. |
 | D3 | WS gateway and frontend use *preferred* anti-affinity | **HIGH** | All 3 pods can land on one node. Losing that node takes the component to **zero replicas** — not 100% H/A. |
-| D4 | `sentinel-bridge` is 1 replica | **HIGH** | Single point of failure for the `valkey` Service selector and `REPLICAOF` application. If it dies, no client can find the master after the next failover. |
+| D4 | `sentinel-bridge` is 1 replica | **HIGH** | Single point of failure for `Endpoints/valkey` and `REPLICAOF` application. If it dies, no client can find the master after the next failover. |
 | D5 | No `--requirepass` on Valkey, yet Sentinel and clients use `auth-pass` | **HIGH** | Sentinel cannot authenticate → it cannot monitor the master, so **failover never happens**. Or, if auth is skipped, Valkey is unauthenticated. |
 | D6 | `fw:write_guard:state` is read by workers but written by **nothing** | **HIGH** | The write-guard publishes to `fw:ch:alerts` and sets a pod label, but never sets the key workers check. The guard is therefore inert. Fixed by moving the gate to `Endpoints/valkey` (§3.7), and now reinforced by the engine's `min-replicas-to-write` |
-| D7 | No `PodDisruptionBudget` for workers, gateway, frontend, sentinel, bridge | **MEDIUM** | `kubectl drain` can evict all replicas of a component simultaneously. R3 explicitly requires surviving eviction. |
+| D7 | No `PodDisruptionBudget` for workers, gateway, frontend, sentinel, bridge | **MEDIUM** | `kubectl drain` can evict all replicas of a component simultaneously. R3 explicitly requires surviving eviction. Fixed for the 7 core workloads; the exporters remain outside the PDB set (observability only). |
 
 Two additional correctness issues:
 
@@ -54,13 +54,13 @@ The worker retries a failed entry from its pending list **forever** ([workers.md
 
 ```yaml
 volumeClaimTemplates:
-  - metadata: { name: sentinel-data }
+  - metadata: { name: data }
     spec:
       accessModes: [ReadWriteOnce]
       resources: { requests: { storage: 1Gi } }
 ```
 
-Mount `sentinel-data` at `/data` and point `dir /data`. The ConfigMap is copied to `/data/sentinel.conf` by an init container **only if absent**, so Sentinel's own rewrite persists across restarts.
+Mount the `data` volume at `/data` and point `dir /data`. The ConfigMap is copied to `/data/sentinel.conf` by an init container **only if absent**, so Sentinel's own rewrite persists across restarts.
 
 Why this matters for split brain: Sentinel uses a monotonically increasing **config epoch** to reject stale failover votes. The epoch lives in `sentinel.conf`. With `emptyDir`, a restarted sentinel advertises epoch 0 and can vote for a second failover while the first is still being propagated — two masters. Persisting the epoch is what makes 2-of-3 safe across restarts; it is not optional.
 
@@ -132,7 +132,7 @@ The guard cannot write to Valkey (that is the very component it is judging), so 
 | `Endpoints/valkey` (zero addresses) | `sentinel-bridge` | ingress, workers, gateway | cluster state, no Valkey dependency |
 | `fire-watch.io/writable` label | `sentinel-bridge` | humans, alerts | pod patch |
 
-The bridge evaluates the guard itself: it already reads `ROLE` on every pod each cycle, and the replica count is right there in the reply. It trips when the master has fewer than `FW_WRITE_GUARD_MIN_REPLICAS` (= **1**, must equal `min-replicas-to-write`) connected replicas. The separate per-pod `valkey-write-guard` sidecar was **removed** — it duplicated that polling, could only express a verdict as a label for someone else to interpret, and needed its own lab override. Fewer moving parts, same guarantee.
+The bridge evaluates the guard itself: it already reads `ROLE` on every pod each cycle, and the replica count is right there in the reply. It trips when the master has fewer than `FW_WRITE_GUARD_MIN_REPLICAS` (= **1**, must equal `min-replicas-to-write`) connected replicas. The separate per-pod `valkey-write-guard` sidecar was **removed** — it duplicated that polling, could only express a verdict as a label for someone else to interpret, and needed an override for the single-replica test setup. Fewer moving parts, same guarantee.
 
 Writers then rely on the **Service** rather than on a key: no ready endpoint → the write fails → ingress answers 503, the worker leaves the entry pending.
 
@@ -197,7 +197,7 @@ min-replicas-max-lag 10
 `min-replicas-to-write` only stops WRITES. The `Endpoints/valkey` gate in
 `sentinel-bridge` also stops stale READS, steers clients to the new master in the §4.1
 window, and makes the condition visible as a pod label and an empty Service — which
-is what the `ValkeyServiceEndpointGateClosed` alert keys on ([workers.md](workers.md) §5).
+is what the `ValkeyServiceEndpointEmpty` alert keys on ([workers.md](workers.md) §5).
 
 ### 4.3 Is the Sentinel layer sufficient?
 
@@ -216,7 +216,7 @@ The 2-node-loss row is important and correct: **the cluster is not available wit
 
 | Requirement | Mechanism | Verified by |
 |---|---|---|
-| 3 replicas per component | StatefulSet/Deployment `replicas: 3` (bridge: 2) | `kubectl get pods` |
+| 3 replicas per core component | StatefulSet/Deployment `replicas: 3` (bridge: 2; exporters are observability-only at 1 / 2) | `kubectl get pods` |
 | Pods on different nodes | **required** anti-affinity, all components | `get pods -o wide` |
 | Survives pod deletion | controllers recreate; Sentinel quorum stays at 2/3; pending entries are claimed | [validation.md](validation.md) §1 |
 | Survives eviction/drain | PDBs on every component | §3.3 |
@@ -237,7 +237,7 @@ The 2-node-loss row is important and correct: **the cluster is not available wit
 | 2 simultaneous node losses | none — no quorum system survives it | **cluster unavailable** |
 | Valkey eviction at `maxmemory` | `noeviction` makes it loud, not silent | writes blocked (ingress 503) until TTL frees memory |
 | Sentinel epoch reset if the PVC is also lost | 1Gi PV, treated as critical data | needs a manual epoch check on restore |
-| `sentinel-bridge` lease split during a partition | only one lease holder acts; both watch the same label | ≤15s of ambiguous selector |
+| `sentinel-bridge` lease split during a partition | only one lease holder acts; both watch the same Endpoints object | ≤15s of ambiguous `Endpoints/valkey` |
 
 ## 7. Verification commands
 

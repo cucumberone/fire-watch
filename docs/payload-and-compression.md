@@ -36,7 +36,7 @@ Rule: apply compression only when the field exceeds a threshold, `FW_COMPRESS_MI
 
 | `msgc` stored | Working set / pod | Aggregate |
 |---|---|---|
-| 2 KiB plain | ≈ 24.5 GiB | ≈ 73.5 GiB |
+| 2 KiB plain | ≈ 28.0 GiB (see [sizing.md](sizing.md) §2.1) | ≈ 84 GiB |
 | 2 KiB → ~600 B gzip | ≈ 8.5 GiB | ≈ 25 GiB |
 | 8 KiB plain | ≈ 92 GiB | ≈ 276 GiB |
 | 8 KiB → ~1.4 KiB gzip | ≈ 22 GiB | ≈ 66 GiB |
@@ -70,7 +70,7 @@ flowchart LR
 | Ingest stream | stores the **plain** envelope in the `evt` field — readable with `XRANGE` and in the DLQ without app code |
 | Worker | compresses on write when the field exceeds `FW_COMPRESS_MIN`; **never modifies the stream entry** (it is deleted after the write) |
 | Valkey | stores the compressed bytes as the value |
-| Gateway | does **not** decompress — it has no write access and no reason to pay the CPU; it forwards bytes |
+| Gateway | does **not** decompress — it has no reason to pay the CPU; it forwards the JSON value untouched |
 | Browser | decompresses with the native `DecompressionStream` API |
 
 Compressing at the worker is the right place: it is the only component that already touches every byte on the write path, and doing it there keeps the stream entry plain (§3.1).
@@ -100,12 +100,13 @@ event:<key>  hash field `payload` (RESP bulk string, JSON):
 The record is a hash, so the compressed form is not a magic-byte prefix on the whole
 value — it is a per-field wrapper object `{"__gz": "<base64 gzip>"}`. That is what lets
 one record carry a compressed `msgc` and a plain `msg` in the same payload, which the
-Dragonfly-era design could not do as cleanly.
+previous per-delivery-key model could not do as cleanly.
 
-Detection is by **magic bytes**, not by a separate flag key:
+Detection is the **marker object** `__gz`, not by a separate flag key or by magic
+bytes on the whole value:
 
 - an object with a single `__gz` string key → base64-decode, then gunzip
-- any other string → use as-is
+- any other value → use as-is
 
 Why magic bytes and not a metadata field:
 
@@ -134,34 +135,35 @@ Option A. Compress exactly the field that is big, leave everything else alone.
 `DecompressionStream` is available in all current browsers (Chrome/Edge 80+, Firefox 113+, Safari 16.4+) and needs no library:
 
 ```js
-const GZIP = [0x1f, 0x8b];
-
-async function decodeField(bytes) {
-  if (bytes.length < 2 || bytes[0] !== GZIP[0] || bytes[1] !== GZIP[1]) {
-    return new TextDecoder().decode(bytes);          // plain
+async function decodeField(value) {
+  if (!value || typeof value !== 'object' || typeof value.__gz !== 'string') {
+    return value;                                   // plain
   }
+  const bytes = Uint8Array.from(atob(value.__gz), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream()
     .pipeThrough(new DecompressionStream('gzip'));
   return await new Response(stream).text();
 }
 
-async function decodeEvent(evt) {
-  for (const field of ['msg', 'msgc']) {
-    if (evt.payload?.[field] instanceof ArrayBuffer) {
-      evt.payload[field] = await decodeField(new Uint8Array(evt.payload[field]));
-    }
-  }
-  return evt;
+async function decodePayload(payload) {
+  const out = {};
+  for (const [k, v] of Object.entries(payload || {})) out[k] = await decodeField(v);
+  return out;
 }
 ```
 
+The real implementation is `decodePayload` / `decodeField` in
+`services/frontend/src/lib.js`; it caps the decoded text at `MSG_MAX_BYTES`
+(1 MiB, a constant in `app.jsx`) and returns `[undecodable payload]` on failure.
+
 ### 5.1 Transport encoding
 
-The WebSocket gateway sends binary payloads as base64 inside JSON, because the frame is JSON:
+The WebSocket gateway sends the payload inside JSON, with compressed fields wrapped as
+`{"__gz":"<base64>"}` (base64 because the frame is JSON):
 
 ```json
 { "op": "event", "applied": 1,
-  "event": { "id": "...", "payload": { "msg": "disk failing", "msgc": "H4sIAAAA..." } } }
+  "event": { "id": "...", "payload": { "msg": "disk failing", "msgc": { "__gz": "H4sIAAAA..." } } } }
 ```
 
 Alternative: send the whole frame as a binary MessagePack/blob and avoid base64 (+33% size). Not worth it here — the compressed `msgc` is small enough that base64's overhead is a few hundred bytes, and JSON keeps the protocol debuggable. If profiling ever shows otherwise, add a binary frame type; that is a protocol addition, not a redesign.
@@ -173,7 +175,7 @@ Alternative: send the whole frame as a binary MessagePack/blob and avoid base64 
 | Decompression throws | render `msgc` as `"[undecodable payload]"`, log once per `id`, keep `msg` and every envelope field usable |
 | Unknown magic bytes | treat as plain UTF-8 |
 | Payload truncated | same as decompression failure |
-| Very large expansion (zip bomb) | cap output at `FW_MSG_MAX_BYTES` (default 1 MiB) and truncate with a marker |
+| Very large expansion (zip bomb) | cap output at `MSG_MAX_BYTES` (1 MiB in `app.jsx`) and truncate with a marker |
 
 **Never let a decoding failure blank the whole alert.** The envelope carries severity, source and timestamp precisely so the UI can still show something actionable.
 
@@ -199,7 +201,7 @@ If substring search over the payload is a requirement, it must be raised as a se
 |---|---|---|
 | `FW_COMPRESS_MIN` | `1024` | compress a payload field only if its UTF-8 length ≥ this |
 | `FW_COMPRESS_LEVEL` | `6` | gzip level. 6 is the standard CPU/ratio knee; 1 is faster, 9 barely better |
-| `FW_MSG_MAX_BYTES` | `1048576` | decompression cap in the browser (zip-bomb guard) |
+| `MSG_MAX_BYTES` (frontend constant; gateway also has `FW_MSG_MAX_BYTES=1048576`) | `1048576` | decompression cap in the browser (zip-bomb guard) |
 
 `FW_COMPRESS_MIN` applies per field, so a 3 KiB `msgc` and a 90 B `msg` produce one compressed field and one plain field in the same record. That is intended.
 
@@ -215,8 +217,8 @@ Once compression is adopted, re-run the model with the measured `MEMORY USAGE` r
 
 | Scenario | Working set / pod | Node RAM |
 |---|---|---|
-| 2 KiB plain (current assumption) | ≈ 24.5 GiB | 128 GiB |
-| 2 KiB with compressed `msgc` | ≈ 8.5 GiB | 64 GiB |
+| 2 KiB plain (current assumption) | ≈ 28.0 GiB | 128 GiB |
+| 2 KiB with compressed `msgc` | ≈ 11 GiB | 64 GiB |
 | 8 KiB with compressed `msgc` | ≈ 22 GiB | 128 GiB |
 
 That is the practical value: **compression is what makes a large `msgc` affordable**, and it is the reason the 2 048 B floor can coexist with real multi-KiB stack traces.
@@ -225,8 +227,8 @@ That is the practical value: **compression is what makes a large `msgc` affordab
 
 ```bash
 # 1. a compressed value is identifiable and reversible
-kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 --raw HGET event:<key> payload | head -c 40
-# expect \x1f\x8b for compressed, '{' for plain
+kubectl -n fire-watch exec valkey-0 -- valkey-cli -p 6379 --raw HGET event:<key> payload | head -c 80
+# expect a JSON object whose msgc is {"__gz":"H4sI..."} when compressed, a plain string when not
 
 # 2. round-trip a known long msgc
 kubectl -n fire-watch exec valkey-0 -- sh -c \

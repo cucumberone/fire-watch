@@ -8,7 +8,7 @@ Node.js gateway that streams events to browser clients over WebSocket. Stateless
 |---|---|
 | Kind | `Deployment` + `HorizontalPodAutoscaler` (3..12) |
 | Image | `image-registry.openshift-image-registry.svc:5000/fire-watch/ws-gateway:<sha>` |
-| Runtime | Node.js 22 LTS, `ws` or `uWebSockets.js` |
+| Runtime | Node.js 22 LTS with `ws` `^8` and `ioredis` `^5` |
 | Port | 8080 HTTP + WS |
 | Exposure | OpenShift `Route` with `haproxy.router.openshift.io/timeout: 1h` |
 | State | none; clients are re-established after a pod disappears |
@@ -43,11 +43,11 @@ Client → server (JSON, first frame after connect):
 Server → client:
 
 ```json
-{ "op": "event", "event": { "id": "...", "source": "sensor-a", "type": "telemetry.temperature", "severity": "CRITICAL", "ts": "...", "payload": {} }, "applied": 1 }
-{"op": "snapshot", "alerts": [ {"key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "source": "sensor-a", "severity": "CRITICAL", "summary": "inlet temperature above threshold", "firstSeen": 1762699200000, "lastSeen": 1762699260000, "count": 3, "lastId": "1762699260000-1", "eventId": "abc", "ackedBy": null, "ackedAt": null } ] }
-{ "op": "alert", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "applied": 1, "severity": "CRITICAL", "firstSeen": 1762699200000, "lastSeen": 1762699260000, "count": 3 }
-{ "op": "alert", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "applied": 3, "state": "closed", "closedAt": 1762699900000 }
-{ "op": "hello", "server": "ws-gateway-5f7c", "backfill": 42 }
+{ "op": "snapshot", "alerts": [ {"key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "id": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "source": "sensor-a", "type": "telemetry.temperature", "severity": "CRITICAL", "displaySeverity": "CRITICAL", "summary": "inlet temperature above threshold", "payload": {}, "firstOccurrence": 1762699200000, "lastOccurrence": 1762699260000, "count": 3, "lastId": "1762699260000-1", "eventId": "abc", "ackedBy": null, "ackedAt": null, "alertState": "open", "alertClosedAt": null, "alertClosedBy": null } ] }
+{ "op": "event", "event": { "id": "...", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "source": "sensor-a", "type": "telemetry.temperature", "severity": "CRITICAL", "ts": "...", "brokerTs": 1762699260000, "deliveryId": "1762699260000-1", "payload": {} }, "applied": 1 }
+{ "op": "alert", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "applied": 1, "brokerTs": 1762699260000, "deliveryId": "1762699260000-1", "row": { …the snapshot-shaped row, when the gateway could read it… } }
+{ "op": "alert", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "applied": 3 }
+{ "op": "hello", "server": "ws-gateway-5f7c", "backfill": 42, "truncated": false, "db": { "up": true, "checkedAt": 1762699260000 }, "stormCount": 0, "stormLatest": 0 }
 { "op": "error", "code": "bad_filter", "message": "unknown source" }
 ```
 
@@ -71,20 +71,31 @@ Rules:
 - `payload.msgc` may arrive **gzip-compressed** and base64-encoded. The gateway passes it through untouched — it must not decompress, because that adds per-message CPU to every pod for no benefit ([payload-and-compression.md](payload-and-compression.md) §5.1).
 - Raw events are still delivered on `op: event` for the event log. The UI must not compute alert state from them.
 - Backfill is capped (`FW_BACKFILL_MAX`, default 2000 records); when exceeded, reply with `"truncated": true` and let the client narrow its window.
-- Heartbeat: server sends `{"op":"ping"}` every 20s; the client must reply `{"op":"pong"}` within 10s or the socket is closed. Required because an OpenShift router will not report a half-open TCP connection.
+- Heartbeat: the server sends a WebSocket protocol PING (`ws.ping()`) every 20 s; the client answers with a protocol PONG (or the JSON `{"op":"pong"}` frame) within 10 s or the socket is terminated. Required because an OpenShift router will not report a half-open TCP connection.
 
 ### 3.0 Client → server ops
 
-Four ops a client may send after `subscribe`:
+Every op the gateway accepts, with its reply. `pong` is accepted at any time and is
+a liveness answer, not a request.
 
-| Op | Frame | Effect |
+| Op | Frame | Effect / reply |
 |---|---|---|
-| `ack` | `{"op":"ack","key":"<32-hex>"}` | claim the episode; first ack wins ([acknowledge.md](acknowledge.md) §4) |
-| `close` | `{"op":"close","key":"<32-hex>"}` | retire the record as an operator ([acknowledge.md](acknowledge.md) §8.1) |
-| `alerts` | `{"op":"alerts","keys":[...]}` | re-read ack state for the displayed rows |
-| `resync` | `{"op":"resync"}` | re-send the open-alert snapshot (§3.3) |
-| `closed` | `{"op":"closed"}` | the last 7 days of retired alerts (§3.5) |
-| `allEvents` | `{"op":"allEvents","range":"24h"}` | every event in a time window, searchable (§3.6) |
+| `ack` | `{"op":"ack","key":"<32-hex>","by":"name"}` | claim the episode; first ack wins; `op: alert` with `ack` ([acknowledge.md](acknowledge.md) §4) |
+| `close` | `{"op":"close","key":"<32-hex>","by":"name"}` | retire the record as an operator; injects a stream event and confirms with `op: alert` `applied: 3` ([acknowledge.md](acknowledge.md) §8.1) |
+| `delete` | `{"op":"delete","id":"<32-hex>"}` or `{"op":"delete","ids":[…≤1000]}` | audit then delete record(s); replies `op: deleted` (`id` or `ids`) ([acknowledge.md](acknowledge.md) §10) |
+| `alerts` | `{"op":"alerts","keys":[…≤200]}` | ack state for those keys; replies `op: alerts` with only the acked ones |
+| `resync` | `{"op":"resync"}` | re-send the open-alert snapshot on the existing subscription (§3.3) |
+| `closed` | `{"op":"closed","limit":500,"sinceMs":…}` | retired records, 7-day default window, newest closure first (§3.5) — no longer used by the UI |
+| `history` | `{"op":"history","range":"24h","limit":50,"key":"<32-hex>"}` | per-delivery audit rows from `idx:history` (§3.6) |
+| `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
+| `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`config:columns`), broadcast on write ([configuration.md](configuration.md) §8) |
+| `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`config:severity-colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |
+| `ingestSchema` / `setIngestSchema` | `{"op":"ingestSchema"}` / `{"op":"setIngestSchema","schema":{…},"identifierKeys":[…],"by":…}` | read / replace the live ingest contract (`input-schema`), broadcast on write ([configuration.md](configuration.md) §10.6) |
+| `journal` | `{"op":"journal","key":"<32-hex>","text":"…","by":"name"}` | append one signed note to `journal:<key>`; replies with the entry and fans out ([journal.md](journal.md) §4) |
+| `journals` | `{"op":"journals","keys":[…≤200],"limit":50}` | newest-first notes for those keys |
+| `stormEvents` | `{"op":"stormEvents"}` | Event Storm breach rows from `storm:rec:*`, plus `defaults` |
+| `dismissStorm` | `{"op":"dismissStorm","hash":"<32-hex>"}` or `hashes` (≤200) | delete breach record(s) and their window counter; replies/broadcasts `op: stormDismissed` |
+| `subscribe` | see §3 | snapshot + bounded backfill + `hello` |
 
 `close` is confirmed with `{"op":"alert","key":…,"applied":3}` — the same frame a
 source-sent CLOSE produces — so no client needs a second code path to retire a
@@ -92,9 +103,15 @@ row. Both `ack` and `close` answer `no_such_alert` rather than creating a hash: 
 ack-only or close-only hash would render as a phantom row with no severity and no
 count.
 
-Bulk actions are **not** a batched op. The client sends one frame per key, which
-keeps partial failure trivial to reason about and avoids inventing a batch result
-shape the UI would have to render.
+Ack and close are **not** batched ops: the client sends one frame per key (paced by
+`FRAME_BUDGET_PER_SEC` for very large selections), which keeps partial failure
+trivial to reason about. Delete is the exception — a multi-row delete travels as
+one frame carrying `ids`, because the gateway can audit and delete it in batches.
+
+Error frames are `{"op":"error","code":"…","message":"…"}`; the gateway rejects a
+malformed frame rather than silently ignoring it, and answers `bad_op` for an
+unknown op (the frontend uses that to stop resending an op an older gateway does
+not know, §3.3).
 
 ### 3.1 `op: snapshot` — why replaying events is not enough
 
@@ -119,23 +136,21 @@ from one read rather than a second lookup for the newest event.
 arrives on its own `op: event` frame, so attaching the record here would duplicate
 the payload on the hot path.
 
-There is one case where that is not enough: the worker publishes an `occurrence` frame
-for an arrival whose `op: event` frame a client may have missed (a source filter, a
-reconnect, a dropped pub/sub message). A client that has never seen this key would
-receive a frame it cannot render a row from. The record is genuinely open in Valkey,
-but the board would show nothing until the next snapshot — which is why a repeat after
-a CLEAR once appeared only after a browser refresh.
-
-So for an `occurrence` the gateway reads the record **once** and attaches it:
+The worker now publishes the same plain `{key, applied, brokerTs, deliveryId}` frame
+for every occurrence, including an absorbed content duplicate, so the gateway reads
+the record on **every** non-typed alert message and attaches it when it is open. That
+is what lets a client that has never seen this key render a row from a frame that has
+no `op: event` of its own (for example a repeat after a CLEAR):
 
 ```json
 {"op":"alert","key":"9f2b8c1e4d7a83be5c61024ffa9d3e07","applied":1,
- "row":{"severity":"WARNING","firstSeen":…,"lastSeen":…,"count":3,
-        "event":{ …newest record, or null if it expired… }}}
+ "row":{"severity":"WARNING","displaySeverity":"WARNING","summary":"…","payload":{…},
+        "firstOccurrence":…,"lastOccurrence":…,"count":3,"alertState":"open", …}}
 ```
 
-- cost is one `HMGET` plus one `GET` of the newest event record, and only on an
-  absorbed duplicate — the common path is untouched
+- cost is one `HMGET` of `SNAPSHOT_FIELDS` per alert message, gated on `idx:event:open`
+  (`readAlert` returns `null` for a retired key) — there is no separate event-record
+  `GET`; the payload lives on the record hash
 - `readAlert` returns `null` when the key is not in `idx:event:open`, so a
   retired alert can never be resurrected as a live row
 - if the read fails the bare frame is still sent: a client that already has the row
@@ -203,7 +218,7 @@ The client sends `resync`:
 
 `resyncSeconds: 0` disables the timer; the reconnect and visibility triggers stay.
 
-Cost is the same as a connect snapshot: three round trips regardless of alert
+Cost is the same as a connect snapshot: two round trips regardless of alert
 count (§3.4), so a one-minute interval per client is negligible.
 
 #### Deploy skew: a newer page against an older gateway
@@ -253,7 +268,7 @@ guards both index writes behind `if has_index`, so a worker running newer code
 against an older cached script (or the reverse, during a rolling update) degrades
 to "no index" instead of failing every event.
 
-### 3.4 Snapshot cost: three round trips, measured
+### 3.4 Snapshot cost: two round trips, measured
 
 The snapshot runs on **every** connect, so the number of round trips must not grow
 with the number of open alerts. This was got wrong first and had to be measured —
@@ -271,11 +286,13 @@ with 199 open alerts on the test cluster:
 The naive shape blocks the WebSocket handshake for ~1 s at 199 alerts and ~11 s at
 the 2000 cap — which reads as "the gateway is hanging", not as a slow snapshot.
 
-The shipped path is exactly **three** round trips regardless of alert count:
-`ZREVRANGE` the index, one `EVALSHA` returning 7 named fields per alert via
-`HMGET`, then one `MGET` for the event records. `HMGET` beat `HGETALL` because
+The shipped path is **two** round trips regardless of alert count: `ZREVRANGE` the
+open index, then one `EVALSHA` that runs `HMGET` for the named `SNAPSHOT_FIELDS` on
+each record hash and returns the flat rows. There is no second fetch for event
+records — the record hash carries the payload. `HMGET` beat `HGETALL` because
 `HGETALL` returns a flat field/value array that Lua then has to fold into a table —
-1600 hash-table inserts for 199 alerts, which was the single largest cost.
+1600 hash-table inserts for 199 alerts, which was the single largest cost. (The
+table above reflects the measurement that led to this shape.)
 
 Two Valkey-specific constraints shaped this:
 
@@ -323,14 +340,15 @@ The answer is one frame:
 {"op":"closed","alerts":[ … ],"truncated":false,"sinceMs":…}
 ```
 
-Each row is a snapshot row (`key`, `severity`, `firstSeen`, `lastSeen`, `count`,
-`event`) plus the closure metadata the tab sorts and filters on: `closedAt`,
-`closedBy` (the id of the retiring event) and `state`.
+Each row is a snapshot-shaped row (`key`, `severity`, `displaySeverity`, `summary`,
+`payload`, `count`, `firstOccurrence`, `lastOccurrence`, `alertState: 'closed'`,
+`alertClosedAt`, `alertClosedBy`, …) — the same `_row()` shape the snapshot uses,
+with the closure metadata on it.
 
-Read path: `ZREVRANGEBYSCORE idx:event:closed` for the keys, one Lua script for
-every hash, one pipeline for the closure fields, one MGET for the event records.
-Four round trips regardless of row count, because a 7-day window is not small and
-per-row reads would make the tab take seconds to open.
+Read path: `ZREVRANGEBYSCORE idx:event:closed` for the keys, then one `EVALSHA`
+that runs `HMGET` for the snapshot fields on each hash. Two round trips regardless
+of row count, because a 7-day window is not small and per-row reads would make the
+tab take seconds to open.
 
 `sinceMs` filters **server-side**, so a shorter window costs strictly less work
 rather than the server building the full set and the client discarding most of it.
@@ -347,10 +365,12 @@ stay, because `idx:event:closed` is the only bounded way to enumerate retirement
 
 ### 3.6 `op: history` — the per-delivery audit trail
 
-One row per ARRIVAL rather than per condition, read from `idx:history`. It answers
-what no other op can, because `idx:event:all` holds one member per condition and the
-record is updated in place: how many times something fired, whether a delivery was
-rejected as a duplicate, and what the source sent at a specific moment.
+One row per stream ENTRY (a delivery), read from `idx:history`. It answers what no
+other op can, because `idx:event:all` holds one member per condition and the record
+is updated in place: how many times something fired, and exactly what the source
+sent at a specific moment. (A transport redelivery of the same stream entry rewrites
+the same `hist:` row; a producer re-send or nginx re-POST is a new entry and a new
+row.)
 
 ```json
 {"op":"history","range":"24h"}
@@ -361,7 +381,8 @@ rejected as a duplicate, and what the source sent at a specific moment.
 Ranges stop at `3d` because that is the audit retention. `key` narrows to one
 condition and is REJECTED when malformed rather than ignored — silently returning
 the whole window would show rows that do not belong to the incident asked about.
-`total` is a `ZCOUNT`, so the badge reports the window and not the page.
+Without `key`, `total` is a `ZCOUNT` over the whole window; with `key` set, the
+gateway filters the fetched page and reports `total` as that page's matching count.
 
 Full detail: [history.md](history.md).
 
@@ -392,9 +413,10 @@ is **not**:
 1-hour request reads strictly less than a 7-day one instead of the server building
 everything and the client discarding most of it.
 
-Read path: the index range, then ONE `MGET` for the records, chunked at 256 ids so
-neither the request nor the response is unbounded. An index member whose record has
-expired is skipped rather than rendered as a blank row; the prune drops the member.
+Read path: the index range, then a pipeline of `HMGET`s over the snapshot fields for
+those keys, chunked at 256 ids so neither the request nor the response is unbounded
+(`readRecords()`). An index member whose record has expired is skipped rather than
+rendered as a blank row; the prune drops the member.
 
 **The reply carries `total` as well as `events`.** `total` is one `ZCOUNT` over the
 same range: how many events the WINDOW holds, which is not how many this page does.
@@ -417,11 +439,11 @@ BEFORE the `key` guard in `handleAlertMessage` — the frame has no `key` field,
 an earlier guard `if (!parsed.key) return` silently dropped the broadcast. The
 publishing pod skips its own echo (`origin`), same as ack/close/journal.
 
-### 5.7 Database health reporting
+### 3.8 Database health reporting
 
 The gateway probes Valkey with a `PING` every `FW_DB_PROBE_MS` (10s) and pushes
 `{"op":"db","up":bool,"checkedAt":ms}` to every client **when the reported state
-changes**. The initial value rides in `hello`.
+changes**. The initial value rides in `hello` as `db: { up, checkedAt }`.
 
 **Why the gateway probes rather than each client.** One `PING` per pod per interval
 instead of one per browser tab. More importantly it is the only way to show a
@@ -451,11 +473,12 @@ database the gateway cannot reach is never routine; the threshold decides when t
 | Limit | Default | Reason |
 |---|---|---|
 | Max frames/sec from a client | `FW_MAX_FRAMES_PER_SEC` = 5000 | prevents a chatty client from consuming the pod; high enough not to cap operator bulk actions |
+| Max websocket frame payload | `maxPayload` = 64 KiB (server construction) | one inbound JSON frame cannot exhaust memory |
 | Max subscriptions per connection | `FW_MAX_SUBSCRIPTIONS` = 20 | bounds the matcher cost |
 | Max outbound queue per connection | `FW_MAX_OUTBOUND_QUEUE` = 1000 messages | drop with `error: slow_consumer` instead of unbounded growth |
 | Heartbeat | `FW_HEARTBEAT_MS` = 20000 | cadence of the liveness ping |
 | Pong timeout | `FW_PONG_TIMEOUT_MS` = 10000 | how long a socket has to answer before it is terminated |
-| Max connections per pod | `FW_MAX_CONNS` = 5000 | see sizing; HPA scales on this |
+| Max connections per pod | `FW_MAX_CONNS` = 5000 | see sizing; the HPA currently scales on CPU, not on this |
 
 Backpressure policy is explicit: a slow consumer is disconnected, not buffered. Buffering turns one slow browser into a memory incident that takes down every client on the pod.
 
@@ -495,13 +518,30 @@ Two lessons are encoded as tests in `subscription.test.js`:
 |---|---|
 | Master discovery | Sentinel-aware client ([redis-sentinel.md](redis-sentinel.md) §5) |
 | Pub/sub | `SUBSCRIBE fw:ch:events` on the **master**, since Valkey propagates pub/sub from the primary |
-| Backfill reads | `ZRANGEBYSCORE` + `MGET` against the master by default |
+| Backfill reads | `ZRANGEBYSCORE` on the index, then a pipelined `HMGET` of `SNAPSHOT_FIELDS` against the master (`readRecords`) |
 | Read scaling (later) | point backfill reads at a replica Service once replica lag is monitored; not needed at current scale |
-| Write access | `ackAlert` ([acknowledge.md](acknowledge.md) §4), plus `enqueueEvent` for the operator close: `XADD fw:stream:ingest * evt <closeEvent> src operator` + `WAIT FW_WAIT_REPLICAS 5000`, falling back to the direct `closeAlert` write if either fails ([event-lifecycle.md](event-lifecycle.md) §8.2). Env: `FW_STREAM_KEY` (`fw:stream:ingest`), `FW_WAIT_REPLICAS` (1; 0 in the lab) |
+| Write access | narrow, explicitly named methods only — see the table below |
 
-There is no general write surface. `valkey.js` has no `set`, `del` or generic `eval`, so the gateway cannot modify events, indexes or alert state beyond the two ack fields. The absence of a method is a stronger guarantee than a comment.
+There is no general write surface. Every mutation is a named method with fixed
+commands and its own validator; no op lets a client send arbitrary Valkey commands.
 
-Because no event write is possible, de-duplication is an in-process LRU of recent event ids (`FW_DEDUPE_LRU`, default 10 000), not a Valkey `SET`.
+| Write | Method | Key(s) |
+|---|---|---|
+| Ack | `ackAlert` | `ackedBy`/`ackedAt` on `event:<key>` |
+| Close | `enqueueEvent` (`XADD fw:stream:ingest … src operator` + `WAIT`), fallback `closeAlert` | stream entry, or `event:<key>` state fields |
+| Delete | `appendHistories` then `deleteEvents` | `hist:*` + `idx:history`, then `event:<key>` + its index members |
+| Journal | `appendJournal` | `journal:<key>` (append + `LTRIM` + `PEXPIRE`) |
+| Data to columns | `writeColumns` | `config:columns` |
+| Severity colours | `writeSeverityColors` | `config:severity-colors` |
+| Ingest schema | `writeIngestSchema` | `input-schema` |
+| Event Storm dismiss | `dismissStormEvents` | `storm:rec:<hash>` + `storm:<hash>` |
+
+Env for the stream writes: `FW_STREAM_KEY` (`fw:stream:ingest`), `FW_WAIT_REPLICAS`
+(1). The close rationale is in [event-lifecycle.md](event-lifecycle.md) §8.2.
+
+Because no event write is possible from the read path, de-duplication is an
+in-process LRU of recent frames keyed on `id|deliveryId|applied` (`FW_DEDUPE_LRU`,
+default 10 000), not a Valkey `SET`.
 
 ### 5.0 Fan-out must not echo to its own publisher
 
@@ -520,13 +560,14 @@ without a live cluster). An **untagged** frame is still delivered: a peer on an
 older build sends no origin, and a duplicate is recoverable while a missed close
 leaves a row nobody can clear.
 
-The client is defensive as well — it counts a retirement once per key per session,
-forgetting the key when it is seen open again, so a genuine second episode still
-counts while a duplicated frame does not.
+The client is defensive as well — it folds each arrival once per `(key, deliveryId)`
+(falling back to `brokerTs`), so a duplicated frame for the same delivery cannot
+count twice while a genuine second arrival still does.
 
 ### 5.1 Acknowledgement writes
 
-An operator ack is the one client-initiated mutation, and it is deliberately narrow:
+An operator ack is one of several narrow client-initiated mutations (§5 table);
+the ack itself is deliberately minimal:
 
 | Guard | Reason |
 |---|---|
@@ -549,7 +590,7 @@ The gateway is a **byte pipe** for payload fields: `payload.msgc` may be gzip, a
 | memory churn | inflated strings for every subscriber, then discarded |
 | pointless | the browser can decompress natively with `DecompressionStream` |
 
-The gateway *does* need the plain envelope (`id`, `source`, `type`, `severity`, `brokerTs`), which is never compressed — that is what makes filtering and subscription matching possible without touching the payload ([payload-and-compression.md](payload-and-compression.md) §4).
+The gateway *does* need the plain envelope (`id`, `source`, `type`, `severity`, `brokerTs`), which is never compressed — that is what makes filtering and subscription matching possible without touching the payload ([payload-and-compression.md](payload-and-compression.md) §4). The compressed `payload.msgc` is an object `{"__gz": "<base64>"}` inside the JSON payload, not top-level binary.
 
 ## 6. OpenShift Route
 
@@ -588,10 +629,13 @@ spec:
 |---|---|---|
 | Requests | 200m CPU, 256Mi RAM | mostly idle per connection |
 | Limits | 1 CPU, 768Mi RAM | fan-out to 5000 sockets at ~1 KB payload |
-| HPA metric | custom: `fw_ws_connections` avg > 3000, or CPU > 70% | scale before saturation, with a 300s stabilization window to avoid flapping |
+| HPA metric | **CPU utilisation, 70 %** (the manifest uses `autoscaling/v2` Resource cpu) | scale before saturation, with a 300 s scale-down stabilization window |
 | HPA bounds | min 3, max 12 | min 3 satisfies R3 |
 
-Publish `fw_ws_connections{instance}` and `fw_ws_msgs_out_total` from the gateway for the HPA and for alerting.
+The gateway also exposes `fw_ws_connections`, `fw_ws_msgs_out_total`, `fw_ws_ready`,
+`fw_db_up` and `fw_db_consecutive_failures` on `/metrics`. The connection gauge is
+not wired into the HPA (the base ships no custom-metric adapter) — CPU is the
+autoscaling signal today.
 
 ## 9. Verification checklist
 

@@ -145,7 +145,7 @@ At 2 048 B the value dominates the footprint, so compressing it scales everythin
 | ≈ 400 B (5x) | 7.0 GiB | 8.4 GiB |
 
 ```text
-worker:  gzip payload.msgc before SET (only if >= FW_COMPRESS_MIN)
+worker:  gzip long payload strings (e.g. msgc) when >= FW_COMPRESS_MIN, then HSET the payload JSON
 gateway: pass the bytes through — never decompress
 browser: DecompressionStream -> plain text
 ```
@@ -288,7 +288,7 @@ There is no separate audit-queue storage any more: the 7-day audit WAL (≈19.3 
 |---|---|---|
 | Storm headroom exhausted (evictions) | raise `maxmemory` + pod limit + node RAM together, or compress values, or shorten TTL | one node's RAM |
 | Stream backlog rising | add workers on `redis_stream_length{stream="fw:stream:ingest"}` | consumer-bound |
-| WebSocket connections | add gateways on connection count | linear, stateless |
+| WebSocket connections | add gateways (HPA scales on CPU at 70 %; `fw_ws_connections` is exported for alerting) | linear, stateless |
 | Retention window | TTL is the only lever; RAM scales linearly | §2.2 |
 | Write throughput | none needed — 500/s peak is a small fraction of one Valkey main thread | n/a |
 

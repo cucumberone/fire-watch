@@ -69,12 +69,12 @@ Three key spaces, and they are scoped differently on purpose:
 
 | Key | Scoped to | Removed by |
 |---|---|---|
-| `event:<key>` | one **record** (a condition) | Delete (the hash and 3 index members) |
-| `journal:<key>` | notes about that condition | the 7-day TTL only |
+| `event:<key>` | one **record** (a condition) | Delete (the hash and its members in `idx:event:all`, `idx:event:open`, `idx:event:closed` and `idx:source:<device>`) |
+| `journal:<key>` | notes about that condition | its own 7-day TTL, refreshed on every append |
 
-`deleteEvent` removes `event:<key>`, its per-device index member and its two state index
-members — nothing else. The journal is a separate LIST, so a record delete cannot touch
-it.
+`deleteEvent`/`deleteEvents` removes `event:<key>` and its members in `idx:event:all`,
+`idx:event:open`, `idx:event:closed` and `idx:source:<device>` — nothing else. The
+journal is a separate LIST, so a record delete cannot touch it.
 
 **That is the intended behaviour, and it is the reason the journal is a separate key.**
 If notes were hash FIELDS on the record, a note would disappear whenever the record was
@@ -83,8 +83,9 @@ never implies "forget what operators wrote about this incident": the incident is
 there and may still be firing.
 
 The consequence is stated plainly: **there is no way to delete a journal entry.** Not
-one note, not the whole thread. Notes outlive every event in their incident and expire
-only with the alert's own 7-day TTL. That was chosen deliberately over two
+one note, not the whole thread. The list expires on its own 7-day TTL, refreshed on
+every append — so a recently-annotated incident can outlive an alert hash that has
+not been written for a week. That was chosen deliberately over two
 alternatives:
 
 - **cascade from event delete** — rejected: cleaning up one record would wipe the
@@ -110,7 +111,7 @@ together with the message broker
 metric that reported whether it was wired.
 
 The append itself does not `WAIT` for a replica: it is an `RPUSH` + `LTRIM` +
-`EXPIRE` on the master, answered as soon as the master accepts it. A master crash in
+`PEXPIRE` in one `MULTI` on the master, answered as soon as the master accepts it. A master crash in
 the replication gap can therefore lose the last note written before it — a window of
 milliseconds, on an annotation, accepted. The append is refused outright
 (`NOREPLICAS`) when the master sees no replica, and the operator gets an error rather
@@ -130,12 +131,12 @@ What follows from this:
 ### Append
 
 ```json
-{ "op": "journal", "key": "core-sw-07:link.down", "text": "Swapped the SFP…", "by": "alice" }
+{ "op": "journal", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "text": "Swapped the SFP…", "by": "alice" }
 ```
 
 | Field | Rule |
 |---|---|
-| `key` | must contain `:`, ≤ 256 chars, no control characters |
+| `key` | a bare record key: 32 lowercase hex characters |
 | `text` | 1–**1024** chars after cleaning; empty/whitespace-only is refused |
 | `by` | optional, ≤ 128 chars, defaults to `anonymous` |
 | `id` | **server-minted**, never accepted from the client |
@@ -148,7 +149,7 @@ millisecond never collide.
 Reply to the writer, then fan out to everyone else:
 
 ```json
-{ "op": "journal", "key": "core-sw-07:link.down",
+{ "op": "journal", "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07",
   "entry": { "id": "…", "by": "alice", "at": 1794326011520, "text": "…" } }
 ```
 
@@ -156,7 +157,7 @@ The frame carries the **whole entry**, not a "something changed" notice — a no
 would force another round trip to display it, which is the reload-to-see-it bug the
 a query-backed tab already had once.
 
-The fan-out publishes `{kind:"journal", origin:POD_NAME}` on `fw:ch:alerts` and is
+The fan-out publishes `{kind:"journal", origin:POD_NAME, key, entry}` on `fw:ch:alerts` and is
 filtered by `shouldFanOut`, exactly like ack and close. Without that guard the writer
 receives its own broadcast and the note appears **twice** — worse than a duplicated
 ack, because an ack is idempotent state while a note is a row in a log.
@@ -164,11 +165,11 @@ ack, because an ack is idempotent state while a note is a row in a log.
 ### Bulk read
 
 ```json
-{ "op": "journals", "keys": ["a:b", "c:d"], "limit": 50 }
+{ "op": "journals", "keys": ["9f2b8c1e4d7a83be5c61024ffa9d3e07"], "limit": 50 }
 ```
 
 ```json
-{ "op": "journals", "journals": [{ "key": "a:b", "entries": [ …newest first… ], "truncated": false }] }
+{ "op": "journals", "journals": [{ "key": "9f2b8c1e4d7a83be5c61024ffa9d3e07", "entries": [ …newest first… ], "truncated": false }] }
 ```
 
 | Bound | Value |
@@ -256,7 +257,7 @@ kubectl -n fire-watch port-forward svc/ws-gateway 18080:8080 &
 node -e '
 const WS = require("ws"); const ws = new WS("ws://127.0.0.1:18080/ws");
 ws.on("open", () => ws.send(JSON.stringify({op:"journal",
-  key:"probe:test", text:"note from the smoke test", by:"operator"})));
+  key:"<32-hex-record-key>", text:"note from the smoke test", by:"operator"})));
 ws.on("message", (m) => { const f = JSON.parse(m);
   if (f.op === "journal" || f.op === "error") { console.log(JSON.stringify(f)); process.exit(0); } });'
 

@@ -21,10 +21,11 @@ The canvas shows the `fire-watch` namespace boundary, all planned pods, the two 
 | http-ingress | 3 | external nginx (HTTP) → `XADD fw:stream:ingest`, 202 only after `WAIT 1` |
 | Workers | 3 | `XREADGROUP`, compress, fold into Valkey, `XACK`+`XDEL` last |
 | Valkey | 3 | 1 master + 2 replicas, AOF on every pod, `min-replicas-to-write 1`, no operator |
-| Redis Sentinel | 3 | master discovery and failover, quorum 2 |
-| sentinel-bridge | 2 | applies `REPLICAOF`, patches the Service selector (lease-elected) |
-| WebSocket gateway | 3..12 | stateless fan-out, HPA |
-| Frontend | 3 | static React app |
+| Valkey Sentinel | 3 | master discovery and failover, quorum 2 |
+| sentinel-bridge | 2 | applies `REPLICAOF`, maintains `Endpoints/valkey` (lease-elected) |
+| WebSocket gateway | 3..12 | stateless fan-out, HPA on CPU |
+| Frontend | 3 | static React + MUI app |
+| redis-exporter / valkey-exporter | 1 / 2 | Prometheus exporters for Sentinel and master |
 
 ## Documentation
 
@@ -33,14 +34,19 @@ The canvas shows the `fire-watch` namespace boundary, all planned pods, the two 
 - [Event Lifecycle](docs/event-lifecycle.md) — severities, close semantics, stream-entry-ID ordering
 - [Payload & Compression](docs/payload-and-compression.md) — `msg`/`msgc`, gzip at the worker
 - [Valkey](docs/valkey.md) — replication, `min-replicas-to-write`, AOF, the `event:<key>` record model
-- [Redis Sentinel](docs/redis-sentinel.md) — failover, split-brain walkthrough
+- [Valkey Sentinel](docs/redis-sentinel.md) — failover, split-brain walkthrough
 - [Persistence & Durability](docs/persistence-and-durability.md) — how "no data loss" is met
 - [Workers](docs/workers.md) — consumer group, XACK+XDEL-last ordering, retry and XAUTOCLAIM, idempotency
 - [WebSocket Server](docs/websocket-server.md) — subscription protocol, HPA
-- [Frontend](docs/frontend.md) — static app, Routes, CSP
+- [Frontend](docs/frontend.md) — static React + MUI app, Routes, CSP, Event Storm tab
 - [Networking](docs/networking.md) — Services, Routes, ports, network exposure
-- [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, `XADD` + `WAIT`
-- [Monitoring](docs/monitoring.md) — alert set, stream backlog, redis-exporter for Sentinel
+- [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, `XADD` + `WAIT`, per-(device, eventKey) storm shedding
+- [Configuration](docs/configuration.md) — Data to columns, Ingest schema, Severity colours (`config:columns`, `input-schema`, `config:severity-colors`)
+- [Acknowledgement](docs/acknowledge.md) — operator ack, close and delete
+- [Operator Journal](docs/journal.md) — append-only notes per incident
+- [History](docs/history.md) — the per-delivery audit trail (`hist:` + `idx:history`)
+- [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before
+- [Images](docs/images.md) — GHCR build/push workflows, tags, pull secret, pinning, purge, deploy configuration
 - [Kustomize](docs/kustomize.md) — base + `ghcr` overlay
 - [Sizing](docs/sizing.md) — capacity model
 - [Validation](docs/validation.md) — failure drills and acceptance gate

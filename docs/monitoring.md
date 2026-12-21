@@ -41,7 +41,7 @@ The Dragonfly-era rules named two metrics that Dragonfly does not emit, so those
 alerts would have been dead forever. The Valkey rules avoid the same mistake by using
 names `redis_exporter` is documented to produce — but the lesson stands:
 
-| Claimed (Dragonfly) | Reality | Valkey-era rule uses |
+| Claimed (Dragonfly era) | Reality | Valkey rule uses |
 |---|---|---|
 | `dragonfly_connected_replicas` | not a metric; the lag metric is emitted once per replica | `redis_connected_slaves`, straight from `INFO replication` |
 | `dragonfly_snapshot_load_num_errors` | not a metric | `redis_aof_last_write_status`, `redis_aof_last_bgrewrite_status` |
@@ -117,6 +117,20 @@ delay.
 | `PodPending` | Pending for 15m — usually a Valkey that cannot reschedule | warning |
 
 ---
+
+### Application `/metrics` endpoints (not scraped by the base)
+
+The base ships ServiceMonitors only for the two exporters. Three workloads also
+expose a small Prometheus endpoint on their HTTP port, but no ServiceMonitor
+scrapes them yet:
+
+| Workload | Path | Metrics |
+|---|---|---|
+| `http-ingress` | `/metrics` | `fw_ingress_requests_total`, `fw_ingress_accepted_total`, `fw_ingress_rejected_total`, `fw_ingress_unavailable_total`, `fw_ingress_shed_total`, `fw_ingress_ready` |
+| `ws-gateway` | `/metrics` | `fw_ws_connections`, `fw_ws_msgs_out_total`, `fw_ws_ready`, `fw_db_up`, `fw_db_consecutive_failures` |
+| `worker` | `/metrics` | `fw_worker_inflight`, `fw_worker_write_ok` |
+
+The HPA currently scales `ws-gateway` on CPU utilisation (70 %), not on `fw_ws_connections`; the connection gauge is exported for future use and alerting.
 
 ## 4. What is deliberately not alerted on
 

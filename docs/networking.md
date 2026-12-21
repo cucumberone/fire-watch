@@ -8,8 +8,11 @@ Services, Routes, DNS, and every port used by `fire-watch`.
 |---|---|---|---|---|
 | `valkey-headless` | ClusterIP None | `app.kubernetes.io/name=valkey` | 6379 | per-pod DNS for `REPLICAOF` |
 | `valkey` | ClusterIP, **no selector** | Endpoints object maintained by `sentinel-bridge` | 6379 | the only address applications use — records **and** the ingest stream `fw:stream:ingest` |
+| `valkey-metrics` | ClusterIP None | `app.kubernetes.io/name=valkey` | 6379 | headless target for per-pod exporter reads |
 | `sentinel-headless` | ClusterIP None | `app.kubernetes.io/name=sentinel` | 26379 | Sentinel inter-node gossip |
-| `ws-gateway` | ClusterIP | `app.kubernetes.io/name=ws-gateway` | 8080 | HTTP + WebSocket |
+| `redis-exporter` | ClusterIP | `app.kubernetes.io/name=redis-exporter` | 9121 | Sentinel-mode exporter `/metrics` |
+| `valkey-exporter` | ClusterIP | `app.kubernetes.io/name=valkey-exporter` | 9121 | master exporter `/metrics` |
+| `ws-gateway` | ClusterIP | `app.kubernetes.io/name=ws-gateway` | 8080 | HTTP + WebSocket + `/metrics` |
 | `frontend` | ClusterIP | `app.kubernetes.io/name=frontend` | 8080 | static assets |
 | `http-ingress` | **NodePort 30900** | `app.kubernetes.io/name=http-ingress` | 8080 | HTTP from an external nginx ([http-ingress.md](http-ingress.md) §4) |
 
@@ -39,8 +42,9 @@ Rule: application code (http-ingress, workers, ws-gateway) may reference `valkey
 | Port | Process | Exposure |
 |---|---|---|
 | 6379 | Valkey client + replication (records and the ingest stream) | in-cluster |
-| 26379 | Redis Sentinel | in-cluster |
-| 8080 | gateway / frontend HTTP | via Route |
+| 26379 | Valkey Sentinel | in-cluster |
+| 8080 | gateway / frontend HTTP; worker / http-ingress health + metrics | in-cluster or via Route |
+| 8081 | sentinel-bridge `/livez` / `/readyz` | in-cluster probes only |
 | 8080 / 30900 | http-ingress | NodePort 30900, from the external nginx |
 | 9121 | exporters `/metrics` | in-cluster, scraped by Prometheus |
 

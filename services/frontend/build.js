@@ -270,8 +270,6 @@ tr.retirement td:first-child { opacity:1; }
 @media (prefers-reduced-motion: no-preference) {
   .navrail { transition:width .16s ease; }
 }
-.navgroup { font-size:.62rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
-            color:var(--dim); padding:.6rem .5rem .2rem; }
 .navitem { display:flex; align-items:center; gap:.5rem; width:100%; padding:.4rem .5rem;
            font:inherit; font-size:.8rem; line-height:1; text-align:left; color:var(--fg);
            background:none; border:0; border-radius:.25rem; cursor:pointer;
@@ -279,10 +277,27 @@ tr.retirement td:first-child { opacity:1; }
 .navitem > svg { flex:0 0 18px; display:block; }
 .navitem > span { line-height:1; }
 .navitem.icononly { justify-content:center; padding:.4rem 0; }
+.navitem.nested { padding-left:1.75rem; }
 .navitem:hover { background:var(--line); }
 .navitem.on { background:var(--accent); color:#fff; }
 .navitem.on svg { stroke:#fff; }
 .navitem:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.navparent .navcaret { margin-left:auto; font-size:.7rem; color:var(--dim); }
+.navparent.on .navcaret { color:#fff; }
+.navsubitems { display:none; flex-direction:column; gap:.15rem; }
+.navsubitems.open { display:flex; }
+/* Collapsed rail: the submenu drops out to the right of the icon on hover or
+   keyboard focus, regardless of the saved open state — there is no room inline.
+   The rail must not clip it, so overflow is released in that state. */
+.navrail.collapsed { overflow:visible; }
+.navsub.collapsed { position:relative; }
+.navrail.collapsed .navsubitems { display:none; position:absolute; left:100%; top:0;
+                                   min-width:180px; padding:.25rem;
+                                   background:var(--bg); border:1px solid var(--line);
+                                   border-radius:.25rem; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+.navrail.collapsed .navsubitems .navitem.nested { padding-left:.5rem; }
+.navrail.collapsed .navsub:hover .navsubitems,
+.navrail.collapsed .navsub:focus-within .navsubitems { display:flex; }
 .navtoggle { align-self:flex-end; font:inherit; font-size:.8rem; line-height:1;
              padding:.25rem .45rem; color:var(--dim); background:none; border:0;
              cursor:pointer; border-radius:.25rem; }

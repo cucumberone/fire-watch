@@ -1,6 +1,6 @@
 # Configuration
 
-The five configuration pages, reached from the left navigation rail:
+The five configuration pages, reached from the **Configuration** submenu in the left navigation rail:
 
 1. **Data to columns** — maps each `EVT_*` key the ingress accepts onto the name
    shown in the GUI.

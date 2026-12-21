@@ -2746,6 +2746,14 @@ function SchemaIcon() {
   );
 }
 
+const CONFIG_NAV_ITEMS = [
+  ['columns', 'Data to columns', ColumnsIcon],
+  ['schema', 'Ingest schema', SchemaIcon],
+  ['colors', 'Severity colours', PaletteIcon],
+  ['retention', 'Event retention', TimerIcon],
+  ['history-retention', 'History retention', TimerIcon],
+];
+
 /**
  * The left navigation rail.
  *
@@ -2757,15 +2765,10 @@ function SchemaIcon() {
  * are using it; on a laptop the board should get the pixels back. Collapsed, the icons
  * keep their `aria-label` and tooltips, so the rail is still usable — a collapsed nav
  * that becomes a mystery strip is worse than no collapse at all.
+ *
+ * The configuration pages live under one parent as a submenu, so the rail keeps two
+ * top-level entries however many settings are added.
  */
-const CONFIG_NAV_ITEMS = [
-  ['columns', 'Data to columns', ColumnsIcon],
-  ['schema', 'Ingest schema', SchemaIcon],
-  ['colors', 'Severity colours', PaletteIcon],
-  ['retention', 'Event retention', TimerIcon],
-  ['history-retention', 'History retention', TimerIcon],
-];
-
 function NavRail({ open, onToggle, area, onSelect }) {
   // A submenu, not a heading: the five configuration pages are one section in the
   // rail instead of a flat list that grows with every new setting. Closed by
@@ -2782,7 +2785,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
   };
 
   const item = (id, label, Icon, nested = false) => (
-    <Tooltip key={id} title={open ? '' : label} placement="right">
+    <Tooltip key={id} title={open || nested ? '' : label} placement="right">
       <button
         type="button"
         className={`navitem${area === id ? ' on' : ''}${!open && !nested ? ' icononly' : ''}${nested ? ' nested' : ''}`}
@@ -2816,7 +2819,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
           submenu out to the right, and the children are always in the DOM so a
           keyboard can tab into them. While the rail is expanded they sit inline
           under the parent, indented. */}
-      <div className={`navsub${configOpen ? ' open' : ''}${onConfig ? ' active' : ''}${open ? '' : ' collapsed'}`}>
+      <div className={`navsub${configOpen ? ' open' : ''}${open ? '' : ' collapsed'}`}>
         {open ? (
           <button
             type="button"
@@ -2830,18 +2833,16 @@ function NavRail({ open, onToggle, area, onSelect }) {
             <span className="navcaret" aria-hidden="true">{configOpen ? '▾' : '▸'}</span>
           </button>
         ) : (
-          <Tooltip title="Configuration" placement="right">
-            <button
-              type="button"
-              className={`navitem icononly navparent${onConfig ? ' on' : ''}`}
-              onClick={toggleConfig}
-              aria-expanded={configOpen}
-              aria-controls="nav-config-items"
-              aria-label="Configuration"
-            >
-              <SettingsIcon />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            className={`navitem icononly navparent${onConfig ? ' on' : ''}`}
+            onClick={toggleConfig}
+            aria-expanded={configOpen}
+            aria-controls="nav-config-items"
+            aria-label="Configuration"
+          >
+            <SettingsIcon />
+          </button>
         )}
 
         <div id="nav-config-items" className={`navsubitems${configOpen ? ' open' : ''}`} role="group" aria-label="Configuration">

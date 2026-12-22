@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Rolling restart drill (docs/validation.md §7) for the stateful core and the
-# stateless tier: valkey, workers, ws-gateway, http-ingress, frontend.
+# stateless tier: valkey, sentinel, workers, ws-gateway, http-ingress, frontend.
 #
-# Order: valkey first, so the failover path is exercised while the consumers
-# (workers, ws-gateway, http-ingress) are still healthy and can absorb it.
+# Order: valkey first, so the failover path is exercised while the sentinels and
+# consumers (workers, ws-gateway, http-ingress) are still healthy and can absorb
+# it. Sentinel follows valkey; OrderedReady keeps a 2/3 quorum at every step.
 set -euo pipefail
 
 NS=${NAMESPACE:-fire-watch}
@@ -22,6 +23,7 @@ roll() {
 }
 
 roll statefulset valkey
+roll statefulset sentinel
 roll deployment worker
 roll deployment ws-gateway
 roll deployment http-ingress

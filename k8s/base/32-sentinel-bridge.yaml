@@ -138,6 +138,14 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          startupProbe:
+            # Process-only, like liveness: the bridge may legitimately wait a
+            # long time for the API server or Sentinel without being killed.
+            # 12 * 5s = 60s for the health server to bind.
+            httpGet: { path: /livez, port: 8081 }
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 10
           livenessProbe:
             httpGet: { path: /livez, port: 8081 }
             initialDelaySeconds: 10

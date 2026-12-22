@@ -145,6 +145,10 @@ The HPA currently scales `ws-gateway` on CPU utilisation (70 %), not on `fw_ws_c
 
 ## 5. Verify before trusting it
 
+Both exporter Deployments probe `GET /health` on 9121: startup (5 s × 24), readiness
+(10 s), liveness (30 s × 6). The startup probe lets the first scrape after a rollout
+fail while Sentinel/valkey is still resolving without liveness restarting the pod.
+
 Metric names from exporters are version-dependent. Check both exporter-backed families
 against the running pods, and check that the names the rules reference actually exist:
 

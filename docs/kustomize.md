@@ -40,7 +40,7 @@ The deployment has a fixed component list and one production environment. Kustom
 
 ## 2. Base
 
-The base is **the plan in this repo, unchanged**: 3 replicas per component, required anti-affinity, PDBs. Valkey is sized at the small-start 1Gi pod limit / 512mb `maxmemory` so it schedules on modest nodes; the production target (52Gi pod limit / `maxmemory 40gb`, 128 GiB nodes) is documented in [sizing.md](sizing.md) §3.4 and must be raised in the base together. It is the artifact the fault-tolerance audit ([fault-tolerance.md](fault-tolerance.md)) is written against.
+The base is **the plan in this repo, unchanged**: 3 replicas per component, required anti-affinity, PDBs. Valkey is sized at the small-start 512Mi pod limit / 256mb `maxmemory` so it schedules on modest nodes; the production target (52Gi pod limit / `maxmemory 40gb`, 128 GiB nodes) is documented in [sizing.md](sizing.md) §3.4 and must be raised in the base together. It is the artifact the fault-tolerance audit ([fault-tolerance.md](fault-tolerance.md)) is written against.
 
 ```yaml
 # k8s/base/kustomization.yaml

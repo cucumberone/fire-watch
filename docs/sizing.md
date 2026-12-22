@@ -166,7 +166,7 @@ Verified against `kustomize build k8s/base` (Prometheus is not in the base and i
 
 | Component | Reps | CPU req | CPU lim | Mem req | Mem lim | PV |
 |---|---|---|---|---|---|---|
-| Valkey (server) | 3 | 500m | 4 | 1Gi | **1Gi** | 64Gi |
+| Valkey (server) | 3 | 500m | 4 | 512Mi | **512Mi** | 64Gi |
 | Valkey (`aof-rewriter` sidecar) | 3 | 10m | 100m | 16Mi | 64Mi | — |
 | Sentinel | 3 | 20m | 200m | 64Mi | 128Mi | 1Gi |
 | sentinel-bridge | 2 | 20m | 200m | 64Mi | 192Mi | — |
@@ -177,21 +177,21 @@ Verified against `kustomize build k8s/base` (Prometheus is not in the base and i
 | WS gateway | 3 | 200m | 1 | 256Mi | 768Mi | — |
 | Frontend | 3 | 20m | 200m | 64Mi | 128Mi | — |
 | Prometheus (optional) | 1 | 200m | 1 | 512Mi | 1Gi | 50Gi |
-| **Sum** | **24 pods** | **≈ 3.1 CPU** | **≈ 21.2 CPU** | **≈ 6.0 GiB** | **≈ 10.5 GiB** | **245Gi** |
+| **Sum** | **24 pods** | **≈ 3.1 CPU** | **≈ 21.2 CPU** | **≈ 4.5 GiB** | **≈ 9.0 GiB** | **245Gi** |
 
-Without Prometheus the base is 23 pods, 2.92 / 20.2 CPU, 5.5 / 9.5 GiB, 195Gi of PV.
+Without Prometheus the base is 23 pods, 2.92 / 20.2 CPU, 4.0 / 8.0 GiB, 195Gi of PV.
 
 **This is the small-start profile.** The committed manifests now size each Valkey pod
-at **1Gi request / 1Gi limit** with `maxmemory 512mb` in `valkey.conf`, so a 3-replica
+at **512Mi request / 512Mi limit** with `maxmemory 256mb` in `valkey.conf`, so a 3-replica
 StatefulSet schedules on modest nodes (including the current 4 vCPU / ~7.7–15 GiB
 lab nodes). The production target — 7-day retention at 1 000 events/min plus a weekly
 storm headroom — is still **52Gi pod limit / `maxmemory 40gb`** and is described in
 §2 and §3.4 below; raise `maxmemory`, the pod request and the pod limit together when
-moving to that profile. At 512mb, retention and throughput are limited by the memory
+moving to that profile. At 256mb, retention and throughput are limited by the memory
 ceiling (writes are refused with `noeviction` when it is reached), not by the 7-day TTL.
 
-Valkey still dominates both columns in the small profile: `3 × 1Gi` of requests and
-`3 × 1Gi` of limits.
+Valkey still dominates both columns in the small profile: `3 × 512Mi` of requests and
+`3 × 512Mi` of limits.
 
 PV total: `3 × 64 (Valkey) + 3 × 1 (Sentinel) + 50 (Prometheus) = 245 GiB`. The ingest stream adds no PV of its own: it is a Valkey key, inside the Valkey AOF (§3.6).
 
@@ -206,8 +206,8 @@ one Sentinel, one http-ingress, one worker, one gateway, one frontend.
 Two Valkey pods (104 GiB of limits) fit on a 128 GiB node, which is what §3.3
 requires.
 
-The committed **small-start** profile (1Gi Valkey pod, 512mb `maxmemory`) has the same
-pod layout with much lower Valkey numbers: per node ≈ 0.95 CPU / ~1.8 GiB requests and
+The committed **small-start** profile (512Mi Valkey pod, 256mb `maxmemory`) has the same
+pod layout with much lower Valkey numbers: per node ≈ 0.95 CPU / ~1.3 GiB requests and
 the limits fit on nodes with a few GiB free (the 3 ValKey pods need one eligible node
 each via required anti-affinity).
 
@@ -222,7 +222,7 @@ node RAM >= 2 × Valkey mem limit + other pods
          >= 111 GiB   ->  128 GiB nodes
 
 small-start profile:
-node RAM >= 2 × 1Gi + ~5Gi  ->  modest nodes (>= ~7 GiB allocatable)
+node RAM >= 2 × 512Mi + ~5Gi  ->  modest nodes (>= ~6 GiB allocatable)
 ```
 
 This general rule is the single most consequential hardware decision at this scale:
@@ -232,7 +232,7 @@ This general rule is the single most consequential hardware decision at this sca
 | 64 GiB | evicted Valkey pod stays **Pending** | 3 → 2, permanently, until the node returns |
 | **128 GiB** | pod reschedules onto a survivor | **3 → 3**, full redundancy restored |
 
-Data safety holds in both cases (master + one replica, `min-replicas-to-write 1`, AOF on each), but only 128 GiB nodes keep the R3 promise of 3 replicas on 3 nodes through a node loss. Any smaller node size is a deliberate trade of redundancy for cost, and must be recorded in [roadmap.md](roadmap.md) §3.2. The small-start profile tolerates a node loss on ~7 GiB nodes because each Valkey pod is only 1Gi.
+Data safety holds in both cases (master + one replica, `min-replicas-to-write 1`, AOF on each), but only 128 GiB nodes keep the R3 promise of 3 replicas on 3 nodes through a node loss. Any smaller node size is a deliberate trade of redundancy for cost, and must be recorded in [roadmap.md](roadmap.md) §3.2. The small-start profile tolerates a node loss on ~7 GiB nodes because each Valkey pod is only 512Mi.
 
 ### 3.4 Valkey memory detail
 
@@ -251,15 +251,15 @@ baseline working set          ≈ 28.0 GiB
 Request is 8 GiB so the scheduler places it realistically; the limit is 52 GiB and is
 what must fit on a node.
 
-The committed **small-start** profile uses a 1Gi pod request/limit and:
+The committed **small-start** profile uses a 512Mi pod request/limit and:
 
 ```ini
-maxmemory 512mb
+maxmemory 256mb
 maxmemory-policy noeviction
-repl-backlog-size 32mb
+repl-backlog-size 16mb
 ```
 
-The 1Gi limit leaves ~512mb for the AOF-rewrite COW child and process overhead. The
+The 512Mi limit leaves ~256mb for the AOF-rewrite COW child and process overhead. The
 same rule applies: `maxmemory` must sit **above** the expected working set or writes
 start being REFUSED with an OOM error (`noeviction`, [valkey.md](valkey.md) §4.4).
 This is the opposite of the usual "leave 20 % free for eviction" advice: a refusal

@@ -86,6 +86,14 @@ spec:
             - { name: data, mountPath: /var/lib/postgresql/data }
             - { name: run, mountPath: /var/run/postgresql }
             - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            # First boot runs initdb; a restored or busy volume can take longer
+            # than the liveness initialDelay. 60 * 5s = 5 min.
+            exec:
+              command: ["/bin/sh", "-c", "pg_isready -U firewatch -d firewatch_history"]
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 5
           readinessProbe:
             exec:
               command: ["/bin/sh", "-c", "pg_isready -U firewatch -d firewatch_history"]

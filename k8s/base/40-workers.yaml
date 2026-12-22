@@ -188,6 +188,14 @@ spec:
               drop: ["ALL"]
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            # Process-only: the health server binds immediately; readiness is
+            # what waits for PostgreSQL and the stream group. A dependency
+            # outage must not restart the sidecar, so startup uses /livez.
+            httpGet: { path: /livez, port: history-http }
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 5
           readinessProbe:
             httpGet: { path: /healthz, port: history-http }
             periodSeconds: 10

@@ -68,6 +68,14 @@ spec:
             - { name: nginx-cache,    mountPath: /var/cache/nginx }
             - { name: nginx-run,      mountPath: /var/run }
             - { name: tmp,            mountPath: /tmp }
+          startupProbe:
+            # Static nginx has no dependencies; the startup probe just bounds
+            # how long liveness waits before it may restart a pod that never
+            # began serving.
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 10
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10

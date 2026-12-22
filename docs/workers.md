@@ -329,6 +329,8 @@ master resolving correctly throughout.
 
 `last write ok` is re-probed with a Valkey `PING` every 10 s, so readiness recovers without a restart. Readiness failing turns backpressure into a natural pause: entries stay in the stream, visibly (`XLEN`, `IngestStreamBacklogGrowing`), and nothing is lost.
 
+The `history-writer` sidecar has the same shape: `startupProbe` on `GET /livez` (process-only, 12 × 5 s), `readinessProbe` on `GET /healthz` (schema reachable + stream group joined), `livenessProbe` on `GET /livez`. A slow PostgreSQL start therefore holds the pod NotReady instead of restarting it, which is what keeps a rolling update from cycling on the sidecar.
+
 ## 8. Sizing
 
 | Aspect | Value | Rationale |

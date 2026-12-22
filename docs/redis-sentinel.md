@@ -68,6 +68,10 @@ Sentinel can promote a replica, but the promoted pod is still `valkey-2`, i.e. b
 
 Both are closed by one small controller, `sentinel-bridge` — a Deployment with **2 replicas** and `coordination.k8s.io/v1` `Lease` leader election, spread by required anti-affinity. Only the lease holder acts; the standby takes over within one lease duration (15s). A single-replica bridge would be a single point of failure for master discovery ([fault-tolerance.md](fault-tolerance.md) §3.5).
 
+Its probes are `GET /livez` (startup 5 s × 12, liveness 30 s × 6) and `GET /readyz`
+(readiness 10 s × 3) on port 8081. Startup uses the process-only path so a slow API
+server or Sentinel at boot holds the pod NotReady instead of restarting it.
+
 **Implemented:** [services/sentinel-bridge](../services/sentinel-bridge/) — source, tests, container config and the full env reference.
 
 ```text

@@ -111,7 +111,7 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
 
 The ingress uses the same Sentinel client as the worker ([`services/http-ingress/src/valkey.js`](../services/http-ingress/src/valkey.js)): it asks the Sentinels in `SENTINELS` for the master of `VALKEY_MASTER_NAME`, verifies `ROLE` is `master`, and re-resolves on `READONLY` / connection loss. It never targets a pod IP.
 
-`/healthz` (readiness) is a Valkey `PING`, probed every 5 s. An ingress that cannot reach Valkey is taken out of the Service, so nginx sends to a pod that can accept rather than collecting 503s. `/livez` is process-only.
+`/healthz` (readiness) is a Valkey `PING`, probed every 5 s. An ingress that cannot reach Valkey is taken out of the Service, so nginx sends to a pod that can accept rather than collecting 503s. `/livez` is process-only, and the startup probe uses `/healthz` (5 s × 24) so a slow Valkey start holds the pod NotReady instead of tripping liveness. The 60 s `terminationGracePeriodSeconds` plus a `preStop` sleep of 10 s lets in-flight `WAIT`s drain before the process exits, so a rolling update does not fail requests that were already answered 202.
 
 During a failover the in-flight `WAIT` can return short or the `EXEC` fail; the request answers 503 and nginx retries — on this pod after the client re-resolves, or on another.
 

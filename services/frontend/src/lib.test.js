@@ -2039,6 +2039,10 @@ test('the Event Storm tab is a query-backed tab with its own badge', () => {
   assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'\]/);
 });
 
+test('Event Storm summary updates the open tab list, not only its badge', () => {
+  assert.match(appSrc, /if \(frame\.op === 'stormSummary'\)[\s\S]*?if \(Array\.isArray\(frame\.events\)\)[\s\S]*?events: frame\.events/);
+});
+
 test('Event Storm configuration is a shared configuration page', () => {
   assert.match(appSrc, /\['storm-config', 'Event Storm', ReportProblemIcon\]/);
   assert.match(appSrc, /function StormConfigPanel/);

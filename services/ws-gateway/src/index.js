@@ -2102,7 +2102,10 @@ setInterval(async () => {
   const latest = events.reduce((m, e) => Math.max(m, e.lastBreachAt || 0), 0);
   if (events.length === stormSummary.count && latest === stormSummary.latest) return;
   stormSummary = { count: events.length, latest };
-  const frame = JSON.stringify({ op: 'stormSummary', count: events.length, latest });
+  // Include the bounded breach snapshot with the summary. The tab already holds
+  // the count for its badge, but an operator watching the Event Storm tab needs
+  // the rows to appear without clicking Refresh or leaving/re-entering the tab.
+  const frame = JSON.stringify({ op: 'stormSummary', count: events.length, latest, events });
   for (const ws of wss.clients) {
     if (ws.readyState === ws.OPEN && ws.__send) ws.__send(frame);
   }

@@ -1256,9 +1256,10 @@ by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
 breaching pairs) and a `Refresh` button; fetched when the tab is selected, on every
 entry and on re-click.
 
-The badge is pushed by the gateway (`op: stormSummary`, polled every
-`FW_STORM_PROBE_MS`, plus `hello.stormCount`/`hello.stormLatest`), so it updates
-without selecting the tab. While a breach exists and the newest `lastBreachAt` is
+The badge and the row list are pushed by the gateway (`op: stormSummary`, polled
+every `FW_STORM_PROBE_MS`, carrying the bounded breach snapshot as well as the count,
+plus `hello.stormCount`/`hello.stormLatest`), so an open Event Storm tab updates
+without a refresh or re-entering the tab. While a breach exists and the newest `lastBreachAt` is
 less than 10 minutes old, the **Event Storm** tab label is red and blinks
 (`.storm-alert`, checked on a 5 s clock so it stops on its own when the breach ages
 past 10 minutes); dismissing all breaches stops it immediately. This is the

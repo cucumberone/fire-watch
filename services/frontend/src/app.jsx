@@ -1310,6 +1310,17 @@ function useSocket(config) {
     if (frame.op === 'stormSummary') {
       if (Number.isFinite(frame.count)) setStormCount(frame.count);
       if (Number.isFinite(frame.latest)) setStormLatest(frame.latest);
+      // The gateway pushes the bounded breach snapshot with the summary so an
+      // operator already looking at the Event Storm tab sees new rows immediately,
+      // instead of only the tab badge changing until Refresh/re-entry.
+      if (Array.isArray(frame.events)) {
+        setStorm({
+          events: frame.events,
+          loading: false,
+          error: null,
+          loadedAt: Date.now(),
+        });
+      }
       return;
     }
     if (frame.op === 'stormDismissed') {

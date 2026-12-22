@@ -678,6 +678,7 @@ kubectl -n fire-watch get endpoints ws-gateway    # 6 addresses, Route load-bala
 ## Event Storm summary
 
 The gateway polls the Event Storm breach records every `FW_STORM_PROBE_MS` (3 s)
-and pushes `{"op":"stormSummary","count":N,"latest":ms}` to every socket when the
-count or newest breach time changes; the initial count rides in `hello`. This keeps
-the Event Storm tab badge current without the client selecting the tab.
+and pushes `{"op":"stormSummary","count":N,"latest":ms,"events":[…breach rows…]}` to
+every socket when the count or newest breach time changes; the initial count rides in
+`hello`. This keeps the Event Storm tab badge and table current without the client
+selecting the tab or refreshing.

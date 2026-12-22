@@ -80,20 +80,33 @@ The prior claim that `emptyDir` is fine because "a lost sentinel just relearns t
 
 `minAvailable: 1` for workers is deliberate: workers are a throughput resource, not a quorum, and pinning them at 2 would block legitimate single-pod maintenance. For the gateway, ingress and frontend, 2 is the right floor because the service must stay reachable during a drain. Valkey at 2 keeps a drain from ever taking the master below one replica, i.e. below `min-replicas-to-write 1`.
 
-### 3.4 D3 — required anti-affinity for stateless components
+### 3.4 D3 — anti-affinity / spread for stateless components
 
 ```yaml
 affinity:
   podAntiAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
       - labelSelector:
-          matchLabels: { app.kubernetes.io/name: ws-gateway }
+          matchLabels: { app.kubernetes.io/name: frontend }
         topologyKey: kubernetes.io/hostname
 ```
 
 The prior reasoning — "preferred, because required spread would leave pods Pending on a 2-node cluster" — is not applicable: **the target is 3 nodes** ([sizing.md](sizing.md) §3.2). With 3 nodes and 3 replicas, required spread always schedules. Preferred anti-affinity only buys tolerance for a mis-sized cluster, at the cost of the actual requirement.
 
 Consequence to accept: after a node loss the third pod stays `Pending` (no second copy can share a node). That is the same behaviour as Valkey and Sentinel, and it is the correct one — a component that has silently collapsed onto one node is not H/A.
+
+`ws-gateway` is the one exception: its HPA scales to 12 replicas, which required hostname anti-affinity would cap at 3 (`Pending` for every pod above the node count). It uses `topologySpreadConstraints` with `maxSkew: 1` and `whenUnsatisfiable: DoNotSchedule` instead — identical one-pod-per-node placement at 3 replicas, and even distribution when scaled out:
+
+```yaml
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels: { app.kubernetes.io/name: ws-gateway }
+```
+
+Every Deployment also sets `strategy.rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }` in the base. The default (`25 %` surge) cannot place the surge pod when anti-affinity pins one pod per node, so the rollout never progresses; `maxSurge: 0` replaces one pod at a time.
 
 ### 3.5 D4 — sentinel-bridge with 2 replicas + leader election
 
@@ -217,7 +230,7 @@ The 2-node-loss row is important and correct: **the cluster is not available wit
 | Requirement | Mechanism | Verified by |
 |---|---|---|
 | 3 replicas per core component | StatefulSet/Deployment `replicas: 3` (bridge: 2; exporters are observability-only at 1 / 2) | `kubectl get pods` |
-| Pods on different nodes | **required** anti-affinity, all components | `get pods -o wide` |
+| Pods on different nodes | **required** anti-affinity, all components except `ws-gateway` (`topologySpreadConstraints`, `maxSkew: 1`) | `get pods -o wide` |
 | Survives pod deletion | controllers recreate; Sentinel quorum stays at 2/3; pending entries are claimed | [validation.md](validation.md) §1 |
 | Survives eviction/drain | PDBs on every component | §3.3 |
 | Survives node loss | 2/3 quorum, writes continue with 1 replica, reschedules when a survivor fits two Valkey pods (128 GiB nodes for the production 52Gi profile; modest nodes for the committed 512Mi small-start profile) | [validation.md](validation.md) §3 |

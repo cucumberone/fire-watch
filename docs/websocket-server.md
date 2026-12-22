@@ -12,12 +12,10 @@ Node.js gateway that streams events to browser clients over WebSocket. Stateless
 | Port | 8080 HTTP + WS |
 | Exposure | OpenShift `Route` with `haproxy.router.openshift.io/timeout: 1h` |
 | State | none; clients are re-established after a pod disappears |
-| Anti-affinity | **required** against `app.kubernetes.io/name=ws-gateway` on `kubernetes.io/hostname` |
+| Spread | `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`) against `app.kubernetes.io/name=ws-gateway` on `kubernetes.io/hostname` |
 | PDB | `minAvailable: 2` |
 
-Anti-affinity is **required**, not preferred. The earlier reasoning ("preferred, because required spread would leave pods Pending on a 2-node cluster") does not apply: the target is 3 nodes ([sizing.md](sizing.md) §3.2), so required spread always schedules. Preferred affinity would allow all three pods to land on one node, and losing that node would take the gateway to **zero replicas** — the opposite of the H/A requirement ([fault-tolerance.md](fault-tolerance.md) §3.4).
-
-Accepted consequence: after a node loss the third pod stays `Pending`, because no node may hold two copies. Same behaviour as Valkey and Sentinel, and the correct one.
+Placement is spread **with `DoNotSchedule`**, not preferred: at 3 replicas it gives exactly one pod per node on the 3-node target ([sizing.md](sizing.md) §3.2), so a node loss cannot take the gateway to zero. Hard required anti-affinity was rejected because the HPA scales to 12 and every pod above the node count would stay `Pending`; `topologySpreadConstraints` distributes a scaled-out fleet evenly instead ([fault-tolerance.md](fault-tolerance.md) §3.4).
 
 ## 2. Why stateless works
 
@@ -648,7 +646,7 @@ spec:
 | Requests | 200m CPU, 256Mi RAM | mostly idle per connection |
 | Limits | 1 CPU, 768Mi RAM | fan-out to 5000 sockets at ~1 KB payload |
 | HPA metric | **CPU utilisation, 70 %** (the manifest uses `autoscaling/v2` Resource cpu) | scale before saturation, with a 300 s scale-down stabilization window |
-| HPA bounds | min 3, max 12 | min 3 satisfies R3 |
+| HPA bounds | min 3, max 12 | min 3 satisfies R3; `topologySpreadConstraints` lets the extra pods schedule across nodes |
 
 The gateway also exposes `fw_ws_connections`, `fw_ws_msgs_out_total`, `fw_ws_ready`,
 `fw_db_up` and `fw_db_consecutive_failures` on `/metrics`. The connection gauge is
@@ -672,6 +670,7 @@ curl -sS -X POST "http://<node-ip>:30900/events" -H "X-Ingest-Token: $TOKEN" \
 # scale-out check
 kubectl -n fire-watch scale deploy/ws-gateway --replicas=6
 kubectl -n fire-watch get endpoints ws-gateway    # 6 addresses, Route load-balances across all
+kubectl -n fire-watch get pods -l app.kubernetes.io/name=ws-gateway -o wide   # 2 pods per node (maxSkew 1)
 ```
 
 

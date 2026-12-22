@@ -47,7 +47,7 @@ The canvas shows the `fire-watch` namespace boundary, all planned pods, the two 
 - [History](docs/history.md) — the per-delivery audit trail (`hist:` + `idx:history`)
 - [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before
 - [Images](docs/images.md) — GHCR build/push workflows, tags, pull secret, pinning, purge, deploy configuration
-- [Kustomize](docs/kustomize.md) — base + `ghcr` overlay
+- [Kustomize](docs/kustomize.md) — base + `ghcr` and `microk8s-lab` overlays
 - [Sizing](docs/sizing.md) — capacity model
 - [Validation](docs/validation.md) — failure drills and acceptance gate
 - [Roadmap](docs/roadmap.md) — phases, manifest inventory, open decisions
@@ -106,6 +106,7 @@ The image path is hard-coded (`ghcr.io/cucumberone/fire-watch/<service>`) and mu
 kubectl kustomize k8s/base | less                     # review production shape
 kubectl apply -k k8s/base                             # OpenShift internal registry images
 kubectl apply -k k8s/overlays/ghcr                    # production shape, GHCR images
+kubectl apply -k k8s/overlays/microk8s-lab            # 3-replica shape on MicroK8s (fire-watch-lab)
 ```
 
 See [docs/kustomize.md](docs/kustomize.md) for the tree and overlay rules.
@@ -113,7 +114,7 @@ See [docs/kustomize.md](docs/kustomize.md) for the tree and overlay rules.
 
 ## Status
 
-**Manifests implemented.** `k8s/base` renders 42 objects. `k8s/overlays/ghcr` renders the same 42 with every service image repointed at GHCR. All verified with `kubectl kustomize`.
+**Manifests implemented.** `k8s/base` renders 45 objects. `k8s/overlays/ghcr` renders the same 45 with every service image repointed at GHCR; `k8s/overlays/microk8s-lab` renders 42 (Routes and HPA deleted for MicroK8s). All verified with `kubectl kustomize`.
 
 Still needed before a real deploy:
 

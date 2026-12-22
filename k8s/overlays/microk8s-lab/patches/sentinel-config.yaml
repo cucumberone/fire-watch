@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinel-config
+data:
+  sentinel.conf.template: |
+    port 26379
+    dir /data
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel monitor fire-watch-valkey valkey-0.valkey-headless.fire-watch-lab.svc.cluster.local 6379 2
+    sentinel auth-pass fire-watch-valkey __VALKEY_PASSWORD__
+    sentinel down-after-milliseconds fire-watch-valkey 5000
+    sentinel failover-timeout fire-watch-valkey 60000
+    sentinel parallel-syncs fire-watch-valkey 1
+    sentinel deny-scripts-reconfig yes

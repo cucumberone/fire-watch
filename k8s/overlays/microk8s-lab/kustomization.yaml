@@ -1,0 +1,59 @@
+# MicroK8s lab overlay — the production 3-replica shape, running in the
+# `fire-watch-lab` namespace on the local MicroK8s cluster.
+#
+# Differences from the base are environment facts only (docs/kustomize.md §5):
+#   - namespace: fire-watch-lab instead of fire-watch
+#   - OpenShift Routes are deleted (route.openshift.io CRD is absent); the
+#     frontend and ws-gateway are exposed with their existing NodePorts
+#   - the ws-gateway HPA is deleted (there is no metrics-server in this cluster,
+#     so the Deployment keeps the 3 replicas the base declares)
+#   - the StatefulSet PVC templates keep the sizes the running volumes have
+#     (valkey 2Gi, sentinel 256Mi): a StatefulSet's volumeClaimTemplates are
+#     immutable, and Longhorn (3 replicas per volume) cannot fit three 64Gi
+#     volumes on these nodes anyway
+#   - sentinel.conf points at the current namespace
+#   - frontend config.json points at the ws-gateway NodePort
+#   - images come from GHCR (public packages, so no imagePullSecrets)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: fire-watch-lab
+
+resources:
+  - ../../base
+
+images:
+  - name: image-registry.openshift-image-registry.svc:5000/fire-watch/worker
+    newName: ghcr.io/cucumberone/fire-watch/worker
+    newTag: latest
+  - name: image-registry.openshift-image-registry.svc:5000/fire-watch/ws-gateway
+    newName: ghcr.io/cucumberone/fire-watch/ws-gateway
+    newTag: latest
+  - name: image-registry.openshift-image-registry.svc:5000/fire-watch/frontend
+    newName: ghcr.io/cucumberone/fire-watch/frontend
+    newTag: latest
+  - name: image-registry.openshift-image-registry.svc:5000/fire-watch/http-ingress
+    newName: ghcr.io/cucumberone/fire-watch/http-ingress
+    newTag: latest
+  - name: image-registry.openshift-image-registry.svc:5000/fire-watch/sentinel-bridge
+    newName: ghcr.io/cucumberone/fire-watch/sentinel-bridge
+    newTag: latest
+
+patches:
+  - path: patches/delete-routes.yaml
+  - path: patches/delete-hpa.yaml
+  - path: patches/nodeport-services.yaml
+  - path: patches/frontend-config.yaml
+  - path: patches/sentinel-config.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: valkey
+    path: patches/valkey-storage.yaml
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: sentinel
+    path: patches/sentinel-storage.yaml

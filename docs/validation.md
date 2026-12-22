@@ -158,6 +158,9 @@ These prove the severity model in [event-lifecycle.md](event-lifecycle.md) survi
 | 7.3 | `rollout restart deploy/ws-gateway` | sockets closed gracefully (`op: shutdown`), clients reconnect with backfill, no errors surfaced to the user |
 | 7.4 | `rollout restart deploy/http-ingress` | in-flight requests finish their `XADD`/`WAIT` before exit; nginx retries anything cut off |
 | 7.5 | Image rollback of any component | returns to previous behaviour. Note the format boundaries: the AOF format changed across Valkey major versions (a newer AOF loaded by an older binary is **not** supported — pin the image and record the version), and a record written by the new worker has extra hash fields an old worker would ignore |
+| 7.6 | `scripts/rollout-test.sh` (rolls valkey → worker → ws-gateway → http-ingress) | all four reach `rollout status` within the timeout; one pod replaced at a time (`maxSurge: 0 / maxUnavailable: 1` on every Deployment, `OrderedReady` on the Valkey StatefulSet); no `Pending` surge pod |
+
+Every Deployment sets `strategy.rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }` in the base ([kustomize.md](kustomize.md) §2). The Kubernetes default surge pod has nowhere to schedule when required anti-affinity pins one pod per node, which deadlocks the rollout on a 3-node cluster. `ws-gateway` uses `topologySpreadConstraints` instead of required anti-affinity so its HPA can scale past the node count ([fault-tolerance.md](fault-tolerance.md) §3.4).
 
 ## 8. Security and hygiene
 
@@ -177,7 +180,7 @@ These prove the severity model in [event-lifecycle.md](event-lifecycle.md) survi
 The deployment is acceptable only when:
 
 - [ ] every scenario in §1–§4.1 passes without manual intervention, and the §4.2 window is measured and recorded
-- [ ] every check in [fault-tolerance.md](fault-tolerance.md) §7 passes: replica counts, **required** anti-affinity actually spread, PDBs present on all 7 core workloads, the ingest group exists with nothing stuck pending, Sentinel epochs agree and are non-zero, Sentinel can authenticate, `maxmemory-policy = noeviction`, exactly one bridge holds the lease, `valkey` has exactly one endpoint
+- [ ] every check in [fault-tolerance.md](fault-tolerance.md) §7 passes: replica counts, **required** anti-affinity actually spread (`ws-gateway` spread via `topologySpreadConstraints`), PDBs present on all 7 core workloads, the ingest group exists with nothing stuck pending, Sentinel epochs agree and are non-zero, Sentinel can authenticate, `maxmemory-policy = noeviction`, exactly one bridge holds the lease, `valkey` has exactly one endpoint
 - [ ] §5.1 passes: the ingress **never** answers 202 while no replica can acknowledge ([http-ingress.md](http-ingress.md) §3)
 - [ ] §1.3 and §5.6 pass: a killed worker's entries are claimed and folded exactly once into state
 - [ ] every scenario in §6 passes, in particular §6.3: **a retried CLOSE never retires a newer CRITICAL/FATAL** ([event-lifecycle.md](event-lifecycle.md) §4–5)
@@ -192,3 +195,45 @@ The deployment is acceptable only when:
       matches it, and `FW_WAIT_REPLICAS` is `1` ([valkey.md](valkey.md) §3.1)
 - [ ] the documented residuals (direct-pod-IP READS of a stale master; the §4.2 write
       window; total PVC loss) are recorded in [roadmap.md](roadmap.md)
+
+## 10. Contingency test
+
+`scripts/contingency-test.mjs` posts **one event every 3 seconds for 15 minutes**
+(300 events) through the HTTP ingress, then checks every expected record in Valkey
+and prints a report.
+
+```bash
+node scripts/contingency-test.mjs --namespace fire-watch-lab
+# shorter smoke run:
+node scripts/contingency-test.mjs --interval 1 --duration 1 --wait 30
+```
+
+Every event carries its own sequence number in `EVT_Summary`, which gives it its
+own condition key (`event:<sha256(EVT_Device + 0x1f + EVT_Summary)[0:32]>`). That
+is what makes the check meaningful: a repeated summary would fold into one record
+with `count: 300`, so nothing would prove that 300 individual events arrived.
+The script derives each key with the real ingress and worker modules
+(`services/http-ingress/src/normalise.js`, `services/worker/src/keygen.js`) and
+verifies, per key: the hash exists, `msg`/`source`/`state=open` match, `count` is
+1 (a higher value is reported as a duplicate arrival from a retried 503), and the
+key is in `idx:event:all`, `idx:event:open` and `idx:source:<device>`.
+
+Non-202 responses: `503`/`429` are retried (matching nginx's retryable contract);
+a non-retryable `4xx` aborts with the event that caused it. The report ends in
+`PASS` (exit 0) only when all posted events are present in Valkey, otherwise
+`FAIL` with the missing keys and failed posts listed (exit 1).
+
+| Check | Expectation |
+|---|---|
+| `Accepted (HTTP 202)` | equals `Planned events` (300 by default) |
+| `Found in Valkey` | equals `Attempted events`; `Missing` 0 |
+| `Field mismatches` | 0 |
+| `In idx:event:all` / `idx:event:open` / `idx:source` | all `N/N` |
+| `XLEN fw:stream:ingest` | 0 after the drain wait |
+| `XLEN fw:stream:dlq` | unchanged from baseline (0) |
+| `Pending (workers)` | 0 |
+
+The password is never read from `.env`: `valkey-cli` runs inside the current
+Valkey master pod and uses the pod's own `VALKEY_PASSWORD` environment variable.
+The script finds the master by asking each `app.kubernetes.io/name=valkey` pod for
+`ROLE`, so it still works after a failover.

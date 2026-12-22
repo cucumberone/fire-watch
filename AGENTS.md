@@ -50,7 +50,7 @@ This repo sets up an event server.
 - [Networking](docs/networking.md) — Services, Routes, ports, why NetworkPolicies are omitted
 - [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, the 202 contract, `XADD` + `WAIT`, per-(device, eventKey) storm shedding
 - [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before
-- [Kustomize](docs/kustomize.md) — base + the `ghcr` image overlay
+- [Kustomize](docs/kustomize.md) — base + the `ghcr` image overlay and `microk8s-lab` (3-replica MicroK8s, NodePorts, no Routes/HPA)
 - [Images](docs/images.md) — GitHub Actions build/push to GHCR on a path-filtered `push` to `main` (plus manual dispatch), tag derivation, pull secret, pinning, weekly version purge, repo variables vs secrets for deploy
 - [Sizing](docs/sizing.md) — capacity model and resource totals
 - [Validation](docs/validation.md) — failure drills and acceptance gate

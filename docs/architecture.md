@@ -11,7 +11,7 @@ workers persist them; a WebSocket gateway streams them to a React front end.
 |----|-------------|-------------|
 | R1 | No data loss | Every accepted event must survive the loss of any single pod, node, or Valkey role change. See [persistence-and-durability.md](persistence-and-durability.md). |
 | R2 | OpenShift target | Routes (not Ingress), SCC-aware security contexts, no privileged containers. |
-| R3 | 100% H/A, 3 replicas per component, pods on different nodes | StatefulSets/Deployments with **required** pod anti-affinity, PodDisruptionBudgets on every component, readiness gates. Audited in [fault-tolerance.md](fault-tolerance.md). |
+| R3 | 100% H/A, 3 replicas per component, pods on different nodes | StatefulSets/Deployments with **required** pod anti-affinity (`ws-gateway`: `topologySpreadConstraints`, `maxSkew: 1`), `maxSurge: 0 / maxUnavailable: 1` rollouts, PodDisruptionBudgets on every component, readiness gates. Audited in [fault-tolerance.md](fault-tolerance.md). |
 | R4 | Split-brain handling per component | Valkey (records **and** the ingest stream): `min-replicas-to-write 1` + `WAIT 1` + write guard + Service routing + Sentinel quorum 2/3. Gateway/workers/ingress: stateless. The residual window that `min-replicas-to-write 1` accepts is documented in [fault-tolerance.md](fault-tolerance.md) §4. |
 | R5 | Valkey manifests only (no Valkey operator) | Raw StatefulSet + Services + ConfigMap + Secret; role management via Valkey Sentinel (see [redis-sentinel.md](redis-sentinel.md)). |
 | R6 | WebSocket gateway scales horizontally | Stateless pods behind a Service, HPA on CPU utilisation (70 %). |

@@ -72,7 +72,7 @@ Implementation order, open decisions, and known deviations from the spec.
 | `50-networkpolicies.yaml` | removed from scope while the namespace is shared ([networking.md](networking.md) §5) |
 | `10`–`14-rabbitmq-*.yaml` | **removed** — the message broker was replaced by the Valkey stream (§4) |
 
-Rules for every manifest: explicit `resources`, probes on every container, `securityContext` with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` where possible, pod anti-affinity (required on every multi-replica workload), and no `:latest` in production. The base currently uses `:latest` for the five service images (internal registry) and tags for Valkey/Sentinel/redis_exporter; pin digests before a production deploy.
+Rules for every manifest: explicit `resources`, probes on every container, `securityContext` with `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` where possible, pod anti-affinity (required on every multi-replica workload; `ws-gateway` uses `topologySpreadConstraints` so its HPA can scale past the node count), `maxSurge: 0 / maxUnavailable: 1` rollouts, and no `:latest` in production. The base currently uses `:latest` for the five service images (internal registry) and tags for Valkey/Sentinel/redis_exporter; pin digests before a production deploy.
 
 Overlay rule: **overlays change replicas, resources, storage, schedules and hostnames — never a durability or safety invariant.** Those live in the base and are reviewed there.
 

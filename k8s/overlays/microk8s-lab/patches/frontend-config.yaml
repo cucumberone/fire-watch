@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+data:
+  config.json: |
+    {
+      "wsUrl": "ws://127.0.0.1:30300",
+      "apiUrl": "",
+      "backfillDefaultMinutes": 15,
+      "resolveWsHostFromPage": true,
+      "resyncSeconds": 60
+    }

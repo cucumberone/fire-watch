@@ -33,6 +33,9 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: redis-exporter
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   template:
     metadata:
       labels:
@@ -126,6 +129,9 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: valkey-exporter
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   template:
     metadata:
       labels:

@@ -12,6 +12,9 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   template:
     metadata:
       labels:

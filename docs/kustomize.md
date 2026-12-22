@@ -2,7 +2,7 @@
 
 `k8s/` is a **Kustomize** tree, not a flat directory of YAML. One base describes the production-shaped deployment, overlays adjust it for a specific deployment.
 
-**Status: implemented and rendering.** `kustomize build k8s/base` produces 42 objects and `k8s/overlays/ghcr` produces the same 42 with GHCR image references. The message-broker manifests were removed; the ingest queue is the Valkey stream `fw:stream:ingest` ([architecture.md](architecture.md) §4). The values below are verified against the rendered output, not aspirational.
+**Status: implemented and rendering.** `kustomize build k8s/base` produces 45 objects; `k8s/overlays/ghcr` produces the same 45 with GHCR image references; `k8s/overlays/microk8s-lab` produces 42 (the OpenShift `Route`s and the `ws-gateway` HPA are deleted, see §5). The message-broker manifests were removed; the ingest queue is the Valkey stream `fw:stream:ingest` ([architecture.md](architecture.md) §4). The values below are verified against the rendered output, not aspirational.
 
 ```
 k8s/
@@ -23,8 +23,11 @@ k8s/
 │   ├── 42-frontend.yaml
 │   └── 60-monitoring.yaml
 └── overlays/
-    └── ghcr/                      # production shape, images from GHCR
-        └── kustomization.yaml
+    ├── ghcr/                      # production shape, images from GHCR
+    │   └── kustomization.yaml
+    └── microk8s-lab/              # 3-replica shape on MicroK8s, fire-watch-lab namespace
+        ├── kustomization.yaml
+        └── patches/
 ```
 
 ## 1. Why Kustomize and not Helm
@@ -40,7 +43,7 @@ The deployment has a fixed component list and one production environment. Kustom
 
 ## 2. Base
 
-The base is **the plan in this repo, unchanged**: 3 replicas per component, required anti-affinity, PDBs. Valkey is sized at the small-start 512Mi pod limit / 256mb `maxmemory` so it schedules on modest nodes; the production target (52Gi pod limit / `maxmemory 40gb`, 128 GiB nodes) is documented in [sizing.md](sizing.md) §3.4 and must be raised in the base together. It is the artifact the fault-tolerance audit ([fault-tolerance.md](fault-tolerance.md)) is written against.
+The base is **the plan in this repo, unchanged**: 3 replicas per component, required anti-affinity (the HPA-scaled `ws-gateway` uses `topologySpreadConstraints`), PDBs, and a `maxSurge: 0 / maxUnavailable: 1` RollingUpdate on every Deployment. Valkey is sized at the small-start 512Mi pod limit / 256mb `maxmemory` so it schedules on modest nodes; the production target (52Gi pod limit / `maxmemory 40gb`, 128 GiB nodes) is documented in [sizing.md](sizing.md) §3.4 and must be raised in the base together. It is the artifact the fault-tolerance audit ([fault-tolerance.md](fault-tolerance.md)) is written against.
 
 ```yaml
 # k8s/base/kustomization.yaml
@@ -66,7 +69,8 @@ resources:
 
 Rules the base follows that overlays must **not** silently break:
 
-- required pod anti-affinity on every multi-replica workload (all core components plus `valkey-exporter`; `redis-exporter` is single-replica)
+- required pod anti-affinity on every multi-replica workload (all core components plus `valkey-exporter`; `redis-exporter` is single-replica), except the HPA-scaled `ws-gateway`, which uses `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`) so it can scale past one pod per node
+- `strategy: RollingUpdate` with `maxSurge: 0 / maxUnavailable: 1` on every Deployment — the default surge pod has nowhere to schedule under required anti-affinity and deadlocks the rollout
 - a PDB for each of the 7 core workloads (exporters deliberately have none)
 - explicit `resources` on every container
 - probes on every container
@@ -80,3 +84,30 @@ Rules the base follows that overlays must **not** silently break:
 3. **Every overlay must render.** `kubectl kustomize <overlay>` is part of review; a broken overlay is not a documentation gap, it is a broken deliverable.
 4. **Deleting resources is explicit.** PDBs are removed with `$patch: delete`, never by omitting the file from `resources` — omitting it would also silently drop it from every future overlay.
 5. **`imagePullPolicy` lives in the base, not in an overlay.** The five service Deployments (`sentinel-bridge`, `http-ingress`, `worker`, `ws-gateway`, `frontend`) set `Always` in the base, because the tags are mutable and `IfNotPresent` would silently keep running a stale cached image after a rebuild ([images.md](images.md) §7.1). `valkey`, `sentinel` and the exporters use `IfNotPresent` with immutable-ish upstream tags. Overlays change `newTag`; they must not weaken the pull policy while the tag stays mutable. Once an environment pins an immutable tag or digest, `IfNotPresent` becomes correct — that change belongs in the base with the rest of the invariant, deliberately.
+
+## 5. The `microk8s-lab` overlay
+
+`k8s/overlays/microk8s-lab` is the production 3-replica shape applied to the local
+MicroK8s cluster in the `fire-watch-lab` namespace. It exists because the cluster is
+not OpenShift and has no metrics-server, and because a few values are environment
+facts rather than design choices:
+
+| Patch | Why |
+|---|---|
+| `delete-routes.yaml` | `route.openshift.io/v1` does not exist on MicroK8s; the two Routes would fail to apply |
+| `nodeport-services.yaml` | frontend and ws-gateway are NodePorts (30800 / 30300) instead of Routes, preserving the existing entry points |
+| `delete-hpa.yaml` | no metrics-server, so the HPA cannot compute CPU utilization; the Deployment stays at the base's 3 replicas |
+| `valkey-storage.yaml`, `sentinel-storage.yaml` | `volumeClaimTemplates` are immutable, so they match the volumes the running StatefulSets already claim (2Gi / 256Mi). Three 64Gi Valkey volumes would not fit Longhorn (3 replicas each) on these nodes |
+| `sentinel-config.yaml` | the monitor line names `valkey-0.valkey-headless.fire-watch-lab.svc.cluster.local` instead of the base's `fire-watch` namespace |
+| `frontend-config.yaml` | `config.json` points `wsUrl` at `ws://127.0.0.1:30300` with `resolveWsHostFromPage: true` |
+
+Images are patched to GHCR like `overlays/ghcr`; the GHCR packages are public, so the
+overlay adds no `imagePullSecrets` and `fire-watch-lab` needs no `ghcr-pull` secret.
+
+```bash
+kubectl apply -k k8s/overlays/microk8s-lab
+```
+
+Secrets are still created out of band (`./scripts/create-secrets.sh` with
+`NAMESPACE=fire-watch-lab`). The base declares no `Namespace`, `ResourceQuota` or
+`LimitRange`, so applying into an existing namespace changes nothing else in it.

@@ -11,7 +11,7 @@ vk() { kubectl -n fire-watch exec valkey-0 -c valkey -- sh -c "valkey-cli -a \"\
 
 ## 0. Preconditions
 
-- 3 healthy worker nodes, each able to host every pod (check `allocatable` vs the sums in [sizing.md](sizing.md) §3; Valkey needs a 52Gi limit, and 128 GiB nodes are required to reschedule it after a node loss)
+- 3 healthy worker nodes, each able to host every pod (check `allocatable` vs the sums in [sizing.md](sizing.md) §3; in the committed small-start profile each Valkey pod is 1Gi, so modest nodes suffice; the production 52Gi profile needs 128 GiB nodes to reschedule after a node loss)
 - all components at 3 replicas, all probes green
 - a load generator posting a steady, identifiable stream through nginx → http-ingress (1 000 events/min with monotonic ids, matching the sizing baseline), recording every response code
 - a storm injector able to sustain 500 evt/s for one hour, to validate headroom ([sizing.md](sizing.md) §2.3). With ingress storm protection enabled the default is 100 events per `(device, eventKey)` per 1 s window; a single-pair 500/s injector is therefore expected to get `429 storm_shed` after ~100 events — use many pairs or disable **Configuration → Event Storm** on a non-production test deployment for the capacity drill
@@ -31,7 +31,7 @@ The invariant every drill checks: **every event answered 202 ends up folded into
 | 1.6 | `delete pod -l app.kubernetes.io/name=ws-gateway` (one) | clients reconnect to another pod, backfill fills the gap | client log shows reconnect + `backfill > 0` |
 | 1.7 | `delete pod -l app.kubernetes.io/name=frontend` (one) | page keeps loading | `curl` via Route succeeds throughout |
 | 1.8 | Run at 1 000/min for 7 days without intervention | `evicted_keys == 0`, `DBSIZE` ≈ 10.08M at most, `used_memory < 0.9 × maxmemory`, PV < 60Gi used, `XLEN fw:stream:ingest` ≈ 0 | [sizing.md](sizing.md) §6 rules; any eviction is an incident, not a tuning signal |
-| 1.9 | Inject a 1-hour 500 evt/s storm, then continue at 1 000/min | no eviction during the storm; `used_memory` rises by ≈5.4 GiB and stays within `maxmemory=40gb`; stream backlog stays small (workers keep up) | `INFO memory` before/during/after; `evicted_keys` still 0; `XLEN` |
+| 1.9 | Inject a 1-hour 500 evt/s storm, then continue at 1 000/min | no eviction during the storm; `used_memory` rises by ≈5.4 GiB and stays within `maxmemory` (40gb production target; 512mb small-start profile — resize both together before this drill); stream backlog stays small (workers keep up) | `INFO memory` before/during/after; `evicted_keys` still 0; `XLEN` |
 
 ## 2. Master failover
 
@@ -59,12 +59,12 @@ Cordon and drain one node while load runs.
 |---|---|
 | PDBs block simultaneous eviction (valkey needs 2, sentinel 2, ingress 2, gateway 2, frontend 2; bridge and worker need 1) | drain waits rather than evicting a second member at once |
 | All **non-Valkey** pods rescheduled onto the remaining 2 nodes | `get pods -o wide` shows new nodes |
-| The Valkey pod reschedules onto a survivor (128 GiB nodes hold two 52Gi pods); on smaller nodes it stays **Pending** ([sizing.md](sizing.md) §3.3) | `get pods` shows either a new node assignment or `Pending` with `Insufficient memory` |
+| The Valkey pod reschedules onto a survivor (two 1Gi pods fit on modest nodes in the small-start profile; the production 52Gi profile needs 128 GiB nodes); on smaller nodes it stays **Pending** ([sizing.md](sizing.md) §3.3) | `get pods` shows either a new node assignment or `Pending` with `Insufficient memory` |
 | Writes continue while only 2 Valkey pods run | master keeps a replica, `connected_slaves:1`, ingress keeps answering 202 (`min-replicas-to-write 1`) |
 | No 202'd event lost | generator 202 count vs folded arrivals |
 | A worker on the drained node finishes its batch or its entries are claimed | `XPENDING` returns to 0 |
 
-**Acceptance condition:** with 128 GiB nodes the evicted Valkey pod reschedules and full 3-replica redundancy returns. With 64 GiB nodes it stays `Pending` and the cluster runs at reduced redundancy (2 of 3 Valkey pods): writes continue, but losing one more Valkey pod stops ingest (`NOREPLICAS` → 503) until the node returns ([sizing.md](sizing.md) §3.3).
+**Acceptance condition:** with enough node RAM for two Valkey pods the evicted pod reschedules and full 3-replica redundancy returns (128 GiB nodes for the production 52Gi profile; modest nodes for the committed 1Gi small-start profile). Otherwise it stays `Pending` and the cluster runs at reduced redundancy (2 of 3 Valkey pods): writes continue, but losing one more Valkey pod stops ingest (`NOREPLICAS` → 503) until the node returns ([sizing.md](sizing.md) §3.3).
 
 Repeat with the **hard** variant: `kubectl delete node` (not drain) so the pods vanish without graceful shutdown. Expect the same end state, slower, and a possible full resync of the affected Valkey replica (watch `INFO replication` for `state=full_sync` then `stable_sync`).
 

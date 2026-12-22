@@ -26,7 +26,7 @@ spec:
         # Bumped by hand whenever `valkey.conf` changes in a way that must be
         # picked up by a restart (the file is read at boot only, unlike the
         # event-fold script which the worker re-reads).
-        fire-watch/valkey-config-checksum: "2"
+        fire-watch/valkey-config-checksum: "3"
     spec:
       terminationGracePeriodSeconds: 120
       securityContext:
@@ -61,10 +61,13 @@ spec:
               valueFrom:
                 secretKeyRef: { name: fire-watch-valkey, key: password }
           resources:
-            # 52Gi, not 48Gi: the AOF rewrite forks, and the child's copy-on-write
-            # pages grow on top of the dataset. Derivation in docs/sizing.md §3.4.
-            requests: { cpu: 500m, memory: 8Gi }
-            limits: { cpu: "4", memory: 52Gi }
+            # Small-start footprint: 1Gi per replica with maxmemory 512mb in
+            # valkey.conf, leaving headroom for the AOF-rewrite COW child and
+            # process overhead. The production target (7-day 1 000/min plus a
+            # storm) is 52Gi / maxmemory 40gb; raise both together per
+            # docs/sizing.md §3.4.
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "4", memory: 1Gi }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -90,7 +93,7 @@ spec:
           #    because of (1). Probes must go through /bin/sh -c.
           startupProbe:
             # An AOF replay (RDB preamble + tail) is fast, but a full resync of a
-            # 29 GiB dataset is not: 60 * 5s = 5 minutes.
+            # large dataset is not: 60 * 5s = 5 minutes.
             exec:
               command:
                 - /bin/sh

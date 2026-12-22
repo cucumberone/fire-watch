@@ -217,7 +217,7 @@ Once compression is adopted, re-run the model with the measured `MEMORY USAGE` r
 
 | Scenario | Working set / pod | Node RAM |
 |---|---|---|
-| 2 KiB plain (current assumption) | ≈ 28.0 GiB | 128 GiB |
+| 2 KiB plain (production target) | ≈ 28.0 GiB | 128 GiB |
 | 2 KiB with compressed `msgc` | ≈ 11 GiB | 64 GiB |
 | 8 KiB with compressed `msgc` | ≈ 22 GiB | 128 GiB |
 

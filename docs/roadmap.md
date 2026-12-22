@@ -10,7 +10,7 @@ Implementation order, open decisions, and known deviations from the spec.
 |---|---|---|
 | 0.1 | Durability rests on Valkey alone: AOF on every pod, replication, `min-replicas-to-write 1`, writers `WAIT 1` — no copy outside Valkey | read [persistence-and-durability.md](persistence-and-durability.md) §3–4 and sign off the total-PVC-loss gap (or provide volume backups) |
 | 0.2 | Measure the real event size distribution | [sizing.md](sizing.md) §2.2 — baseline uses the 2 048 B **floor**, not an average; every doubling doubles the working set |
-| 0.3 | Choose node size | [sizing.md](sizing.md) §3.3 — a survivor must host two 52Gi Valkey pods, so **128 GiB nodes** are needed to keep 3-replica redundancy through a node loss |
+| 0.3 | Choose node size | [sizing.md](sizing.md) §3.3 — small-start profile runs 1Gi Valkey pods on modest nodes; the production 52Gi limit needs a survivor able to host two Valkey pods, so **128 GiB nodes** are required to keep 3-replica redundancy through a node loss |
 | 0.4 | Confirm Sentinel is the role manager | [redis-sentinel.md](redis-sentinel.md) |
 | 0.5 | Confirm image tags/digests for Valkey and redis_exporter | pin digests before the production deploy |
 

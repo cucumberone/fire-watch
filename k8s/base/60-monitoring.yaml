@@ -317,4 +317,4 @@ spec:
           labels: { severity: warning }
           annotations:
             summary: "{{ $labels.pod }} has been Pending for 15+ minutes"
-            description: "Usually insufficient memory for a rescheduled Valkey. See sizing.md §3.3 — a 52Gi limit needs 128 GiB nodes to move."
+            description: "Usually insufficient memory for a rescheduled Valkey. See sizing.md §3.3 — a surviving node must fit a second Valkey pod."

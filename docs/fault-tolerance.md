@@ -220,7 +220,7 @@ The 2-node-loss row is important and correct: **the cluster is not available wit
 | Pods on different nodes | **required** anti-affinity, all components | `get pods -o wide` |
 | Survives pod deletion | controllers recreate; Sentinel quorum stays at 2/3; pending entries are claimed | [validation.md](validation.md) §1 |
 | Survives eviction/drain | PDBs on every component | §3.3 |
-| Survives node loss | 2/3 quorum, writes continue with 1 replica, reschedule on 128 GiB nodes | [validation.md](validation.md) §3 |
+| Survives node loss | 2/3 quorum, writes continue with 1 replica, reschedules when a survivor fits two Valkey pods (128 GiB nodes for the production 52Gi profile; modest nodes for the committed 1Gi small-start profile) | [validation.md](validation.md) §3 |
 | Ingest transport split brain | the stream is a Valkey key — same gates as the records | §4 |
 | Sentinel split brain | quorum 2 + **persisted config epoch** | §3.2 |
 | Valkey split brain | engine + `WAIT 1` + routing; isolated master refuses; one bounded window accepted | §4 |

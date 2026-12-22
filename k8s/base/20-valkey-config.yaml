@@ -97,16 +97,19 @@ data:
     aof-timestamp-enabled yes
 
     # RDB snapshots are DISABLED. With AOF+RDB-preamble there is nothing they add,
-    # and each background save forks a ~29 GiB process — a memory spike for no
-    # durability gain.
+    # and each background save forks a process the size of the whole dataset — a
+    # memory spike for no durability gain.
     save ""
 
     # ---- memory -------------------------------------------------------------
-    # maxmemory sits ABOVE the 7-day working set on purpose. The usual "leave 20%
-    # free for eviction" advice is inverted here: eviction would delete live
-    # events, so writes must fail loudly instead (worker requeues, backlog
-    # becomes visible). Derivation in docs/sizing.md §3.4.
-    maxmemory 40gb
+    # Small-start sizing: each Valkey pod is limited to 1Gi, so maxmemory is
+    # 512mb to leave room for the AOF-rewrite COW child and process overhead.
+    # The production target for the 7-day 1 000/min workload is maxmemory 40gb
+    # with a 52Gi pod limit; raise both together per docs/sizing.md §3.4.
+    # maxmemory sits ABOVE the working set on purpose: eviction would delete
+    # live events, so writes must fail loudly instead (worker requeues, backlog
+    # becomes visible).
+    maxmemory 512mb
     maxmemory-policy noeviction
 
     # ---- replication / split brain ------------------------------------------
@@ -123,7 +126,7 @@ data:
     # expiry, and a replica deleting independently diverges from it.
     replica-ignore-maxmemory yes
     replica-serve-stale-data no
-    repl-backlog-size 256mb
+    repl-backlog-size 32mb
     repl-diskless-sync yes
     repl-diskless-sync-delay 2
 

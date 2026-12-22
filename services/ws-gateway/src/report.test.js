@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReportQuery, reportFrame, REPORT_RANGES } from './report.js';
+import { validateReportQuery, reportFrame, REPORT_RANGES, selectVolumeBucketMs } from './report.js';
 
 test('report defaults to 24h and supports the history retention windows', () => {
   const now = 1_800_000_000_000;
@@ -39,4 +39,11 @@ test('reportFrame carries the aggregate and the exact window', () => {
   assert.equal(frame.range, '1h');
   assert.equal(frame.sinceMs, verdict.sinceMs);
   assert.equal(frame.untilMs, verdict.untilMs);
+});
+
+test('volume buckets keep the chart bounded and readable', () => {
+  assert.equal(selectVolumeBucketMs(0, 60 * 60 * 1000), 60 * 1000);
+  assert.equal(selectVolumeBucketMs(0, 24 * 60 * 60 * 1000), 30 * 60 * 1000);
+  assert.equal(selectVolumeBucketMs(0, 7 * 24 * 60 * 60 * 1000), 3 * 60 * 60 * 1000);
+  assert.equal(selectVolumeBucketMs(0, 365 * 24 * 60 * 60 * 1000), 7 * 24 * 60 * 60 * 1000);
 });

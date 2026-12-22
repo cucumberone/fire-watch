@@ -101,12 +101,13 @@ export class HistoryDb {
    * One query per aggregate rather than one large grouped result, because the
    * report has different top-N bounds for devices, event keys and conditions.
    */
-  async readReport({ sinceMs = 0, untilMs = Date.now(), limit = 50 } = {}) {
+  async readReport({ sinceMs = 0, untilMs = Date.now(), limit = 50, bucketMs = null } = {}) {
     await this.ensureSchema();
     const where = 'broker_ts >= $1 AND broker_ts <= $2';
     const params = [Math.max(0, sinceMs), untilMs];
+    const bucket = Number.isFinite(bucketMs) && bucketMs > 0 ? Math.floor(bucketMs) : null;
 
-    const [totalsRes, severityRes, deviceRes, eventKeyRes, conditionRes] = await Promise.all([
+    const [totalsRes, severityRes, deviceRes, eventKeyRes, conditionRes, volumeRes] = await Promise.all([
       this.pool.query(
         `SELECT count(*)::int AS total,
                 count(DISTINCT key)::int AS conditions,
@@ -151,6 +152,17 @@ export class HistoryDb {
           LIMIT $3`,
         [...params, Math.max(1, limit)],
       ),
+      bucket
+        ? this.pool.query(
+          `SELECT (($1::bigint / $3::bigint) * $3::bigint)::bigint AS bucket_ts,
+                  count(*)::int AS count
+             FROM history_events
+            WHERE broker_ts >= $1::bigint AND broker_ts <= $2::bigint
+            GROUP BY 1
+            ORDER BY 1 ASC`,
+          [Math.max(0, sinceMs), untilMs, bucket],
+        )
+        : Promise.resolve({ rows: [] }),
     ]);
 
     const totals = totalsRes.rows[0] || {};
@@ -183,6 +195,11 @@ export class HistoryDb {
         count: Number(r.count || 0),
         firstTs: num(r.first_ts),
         lastTs: num(r.last_ts),
+      })),
+      volumeBucketMs: bucket,
+      volume: volumeRes.rows.map((r) => ({
+        ts: Number(r.bucket_ts || 0),
+        count: Number(r.count || 0),
       })),
     };
   }

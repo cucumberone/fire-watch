@@ -1988,6 +1988,13 @@ test('date-time pickers use MUI X instead of native datetime-local inputs', () =
   assert.doesNotMatch(appSrc, /type="datetime-local"/);
 });
 
+test('Reporting renders the ingress volume chart from report volume buckets', () => {
+  assert.match(appSrc, /function IngressVolumeChart/);
+  assert.match(appSrc, /Ingress volume over time/);
+  assert.match(appSrc, /<IngressVolumeChart volume=\{report\.volume\} bucketMs=\{report\.volumeBucketMs\} \/>/);
+  assert.match(appSrc, /report\.volume/);
+});
+
 test('Reporting places the Window selector above the date-time pickers', () => {
   const panel = appSrc.slice(appSrc.indexOf('function ReportingPanel'), appSrc.indexOf('function pickColors'));
   const windowAt = panel.indexOf('report-range-label');

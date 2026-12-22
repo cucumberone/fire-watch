@@ -3588,6 +3588,99 @@ function JournalConfigPanel({ maxEntries, onSave, operatorName }) {
   );
 }
 
+function formatBucketLabel(ts, bucketMs) {
+  if (!Number.isFinite(ts)) return '';
+  const d = new Date(ts);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (bucketMs >= 24 * 60 * 60 * 1000) return date;
+  if (bucketMs >= 60 * 60 * 1000) return `${date} ${p(d.getHours())}:00`;
+  return `${date} ${time}`;
+}
+
+/** Simple SVG ingress-volume histogram over the report window. */
+function IngressVolumeChart({ volume, bucketMs }) {
+  const points = Array.isArray(volume) ? volume : [];
+  if (points.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        No ingress volume in this window.
+      </Typography>
+    );
+  }
+  const width = 920;
+  const height = 210;
+  const left = 44;
+  const right = 12;
+  const top = 18;
+  const bottom = 42;
+  const plotW = width - left - right;
+  const plotH = height - top - bottom;
+  const max = Math.max(1, ...points.map((p) => Number(p.count) || 0));
+  const step = plotW / points.length;
+  const barW = Math.max(1, Math.min(18, step * 0.72));
+  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
+  const yTicks = [0, Math.round(max / 2), max];
+  return (
+    <Box sx={{ maxWidth: 960, mb: 2 }}>
+      <Typography variant="h3" sx={{ mb: 0.75 }}>Ingress volume over time</Typography>
+      <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1,
+                 bgcolor: 'background.paper' }}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          width="100%"
+          height={height}
+          role="img"
+          aria-label="Ingress volume over time"
+        >
+          {yTicks.map((tick) => {
+            const y = top + plotH - (tick / max) * plotH;
+            return (
+              <g key={`tick-${tick}`}>
+                <line x1={left} x2={width - right} y1={y} y2={y}
+                      stroke="currentColor" strokeOpacity="0.18" strokeDasharray="3 4" />
+                <text x={left - 6} y={y + 4} textAnchor="end" fontSize="10"
+                      fill="currentColor" fillOpacity="0.65">{tick}</text>
+              </g>
+            );
+          })}
+          {points.map((point, i) => {
+            const count = Number(point.count) || 0;
+            const h = (count / max) * plotH;
+            const x = left + i * step + (step - barW) / 2;
+            const y = top + plotH - h;
+            return (
+              <g key={`vol-${point.ts}-${i}`}>
+                <rect x={x} y={y} width={barW} height={h} rx="1.5"
+                      fill="var(--accent, #2563eb)" fillOpacity="0.82">
+                  <title>{`${formatBucketLabel(point.ts, bucketMs)}: ${count} events`}</title>
+                </rect>
+                {i % labelEvery === 0 ? (
+                  <text x={x + barW / 2} y={height - 18} textAnchor="middle" fontSize="10"
+                        fill="currentColor" fillOpacity="0.65">
+                    {formatBucketLabel(point.ts, bucketMs).slice(-5)}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+          <line x1={left} x2={left} y1={top} y2={top + plotH}
+                stroke="currentColor" strokeOpacity="0.35" />
+          <line x1={left} x2={width - right} y1={top + plotH} y2={top + plotH}
+                stroke="currentColor" strokeOpacity="0.35" />
+        </svg>
+      </Box>
+      <Typography variant="caption" color="text.secondary">
+        {points.length} buckets · {formatBucketLabel(points[0].ts, bucketMs)} →{' '}
+        {formatBucketLabel(points[points.length - 1].ts, bucketMs)}
+        {Number.isFinite(bucketMs) ? ` · ${formatDuration(bucketMs)} per bucket` : ''}
+      </Typography>
+    </Box>
+  );
+}
+
 /**
  * Configuration → Reporting.
  *
@@ -3751,6 +3844,8 @@ function ReportingPanel({
               </Paper>
             ) : null}
           </Box>
+
+          <IngressVolumeChart volume={report.volume} bucketMs={report.volumeBucketMs} />
 
           <Typography variant="h3" sx={{ mb: 0.75 }}>By severity</Typography>
           <table className="cfgtbl" style={{ marginBottom: '1.5rem' }}>

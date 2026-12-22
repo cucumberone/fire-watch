@@ -44,7 +44,7 @@ import {
   closeFrame,
   deletedFrame,
 } from './ack.js';
-import { validateReportQuery, reportFrame } from './report.js';
+import { validateReportQuery, reportFrame, selectVolumeBucketMs } from './report.js';
 import {
   validateJournalAppend,
   validateJournalQuery,
@@ -1581,6 +1581,7 @@ async function handleReportQuery(conn, frame, send) {
     report = await historyDb.readReport({
       sinceMs: verdict.sinceMs,
       untilMs: verdict.untilMs,
+      bucketMs: selectVolumeBucketMs(verdict.sinceMs, verdict.untilMs),
     });
   } catch (err) {
     log.warn('report read failed', { err: String(err) });

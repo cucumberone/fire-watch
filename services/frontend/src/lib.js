@@ -741,6 +741,12 @@ export function toViewEvent(evt) {
   for (const field of ENRICHED_FIELDS) {
     view[field.key] = asPayloadText(firstPresent(payload, field.wire));
   }
+  // The producer-facing `EVT_Summary` (shown as "Event summary" in configuration).
+  // `summary` above is the canonical `msg`; this keeps the original upstream field
+  // available as its own value, falling back to the summary for legacy/delete rows.
+  view.eventSummary = asPayloadText(firstPresent(payload, ['EVT_Summary']))
+    || asText(evt?.summary)
+    || view.summary;
   // `details` is the same string as `msgCompleteString`, which has already been
   // through the compressed-field guard. Reusing it keeps ONE decode path: a second
   // reading of `payload.msgc` here would render `[object Object]` on the paths that

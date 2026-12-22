@@ -469,6 +469,15 @@ test('toViewEvent renames msg and msgc to summary and msgCompleteString', () => 
   assert.equal(view.severity, 'CRITICAL');
 });
 
+test('toViewEvent exposes EVT_Summary as eventSummary with summary fallback', () => {
+  assert.equal(
+    toViewEvent({ payload: { msg: 'canonical', EVT_Summary: 'upstream summary' } }).eventSummary,
+    'upstream summary',
+  );
+  assert.equal(toViewEvent({ payload: { msg: 'legacy' } }).eventSummary, 'legacy');
+  assert.equal(toViewEvent({ summary: 'stored summary', payload: {} }).eventSummary, 'stored summary');
+});
+
 test('toViewEvent keeps the wire fields so nothing downstream breaks', () => {
   // A caller that still reads evt.payload.msg must not suddenly get undefined.
   const view = toViewEvent({ payload: { msg: 'a', msgc: 'b' } });

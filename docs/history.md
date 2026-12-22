@@ -179,7 +179,8 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 |---|---|
 | Severity | the arrival's own severity, coloured the same way as everywhere else (`colourSeverity`) |
 | **Received** | the arrival timestamp (`brokerTs`, from the stream entry ID) — when *we* saw it, not when the source claims it fired |
-| **Summary** | the arrival's message summary |
+| **Summary** | the arrival's message summary (`payload.msg`) |
+| **Event summary** | the producer's `EVT_Summary`, the upstream event summary text (falls back to the arrival summary) |
 | **Device** | `EVT_Device` / the record's `source` |
 | **Event key** | `EVT_EventKey` / the record's `type` |
 | **Key** | the condition it belongs to (`Key` carries the producer message id as a tooltip) |

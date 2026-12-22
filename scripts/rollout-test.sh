@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rolling restart drill (docs/validation.md §7) for the stateful core and the
-# stateless tier: valkey, workers, ws-gateway, http-ingress.
+# stateless tier: valkey, workers, ws-gateway, http-ingress, frontend.
 #
 # Order: valkey first, so the failover path is exercised while the consumers
 # (workers, ws-gateway, http-ingress) are still healthy and can absorb it.
@@ -25,6 +25,7 @@ roll statefulset valkey
 roll deployment worker
 roll deployment ws-gateway
 roll deployment http-ingress
+roll deployment frontend
 
 echo "==> all rollouts complete"
 "$KUBECTL" -n "$NS" get pods -o wide

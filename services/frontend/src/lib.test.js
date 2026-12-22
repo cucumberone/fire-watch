@@ -2013,6 +2013,12 @@ test('Reporting is a top-level nav option backed by the report op', () => {
   assert.match(appSrc, /onQueryPatch=\{setReportQuery\}/);
 });
 
+test('the browser tab title is Fire Watch without a hyphen', () => {
+  const buildSrc = readFileSync(new URL('../build.js', import.meta.url), 'utf8');
+  assert.match(buildSrc, /<title>Fire Watch<\/title>/);
+  assert.doesNotMatch(buildSrc, /<title>Fire-Watch<\/title>/);
+});
+
 test('the flame mark is also the favicon', () => {
   const buildSrc = readFileSync(new URL('../build.js', import.meta.url), 'utf8');
   assert.match(buildSrc, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg" \/>/);

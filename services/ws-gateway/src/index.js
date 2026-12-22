@@ -2176,23 +2176,22 @@ async function main() {
   const connectLoop = async () => {
     while (true) {
       try {
-        await reader.subscribe(cfg.channelEvents, handleEventMessage);
-        // A second subscription needs its own connection; reuse the same one but
-        // add the alerts channel.
-        if (reader.subscriber) {
-          await reader.subscriber.subscribe(cfg.channelAlerts);
-          reader.subscriber.on('message', (ch, msg) => {
-            // The handler is async (an occurrence reads the alert's row), so the
-            // rejection must be handled here: an unhandled rejection inside an
-            // event emitter would take the process down and drop every client on
-            // this pod.
-            if (ch === cfg.channelAlerts) {
-              handleAlertMessage(msg).catch((err) => {
-                log.error('alert message handling failed', { err: String(err) });
-              });
-            }
-          });
-        }
+        // Both channels on one pub/sub connection, attached in one call. A
+        // second subscribe() after the first would race: if the subscriber died
+        // between the two, the alerts listener would be registered on a socket
+        // that is already gone and the loop would believe it was subscribed.
+        await reader.subscribeChannels({
+          [cfg.channelEvents]: handleEventMessage,
+          // The alerts handler is async (an occurrence reads the alert's row).
+          // The rejection must be handled here: an unhandled rejection inside
+          // an event emitter would take the process down and drop every client
+          // on this pod.
+          [cfg.channelAlerts]: (msg) => {
+            handleAlertMessage(msg).catch((err) => {
+              log.error('alert message handling failed', { err: String(err) });
+            });
+          },
+        });
         ready = true;
         log.info('subscribed to channels', { events: cfg.channelEvents, alerts: cfg.channelAlerts });
         // Stay here until the subscriber dies.

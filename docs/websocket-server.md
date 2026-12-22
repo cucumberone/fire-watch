@@ -523,7 +523,8 @@ Two lessons are encoded as tests in `subscription.test.js`:
 | Aspect | Decision |
 |---|---|
 | Master discovery | Sentinel-aware client ([redis-sentinel.md](redis-sentinel.md) §5) |
-| Pub/sub | `SUBSCRIBE fw:ch:events` on the **master**, since Valkey propagates pub/sub from the primary |
+| Reconnect | `retryStrategy` is disabled (`() => null`); a lost read or pub/sub socket is **dropped** and the next call re-resolves the master through Sentinel. A built-in retry would reconnect to the previous master's pod IP (§5.1.1) |
+| Pub/sub | `SUBSCRIBE fw:ch:events,fw:ch:alerts` on one connection to the **master**, since Valkey propagates pub/sub from the primary |
 | Backfill reads | `ZRANGEBYSCORE` on the index, then a pipelined `HMGET` of `SNAPSHOT_FIELDS` against the master (`readRecords`) |
 | Read scaling (later) | point backfill reads at a replica Service once replica lag is monitored; not needed at current scale |
 | Write access | narrow, explicitly named methods only — see the table below |
@@ -595,6 +596,26 @@ the ack itself is deliberately minimal:
 | READONLY → re-resolve master once, then fail | a demoted node must not report a successful ack |
 
 Broadcast is a single `fw:ch:alerts` frame, which every pod already receives, so a click reaches browsers on other pods with no pod-to-pod coordination.
+
+### 5.1.1 Failover behaviour
+
+Every connection is built for one resolved master with `retryStrategy: () => null`.
+A failover moves the primary to a different pod (and a different pod IP), so an
+in-client reconnect would dial the **old** master forever — observed on a Valkey
+StatefulSet restart as `connect ETIMEDOUT 10.1.135.49` while the new master was
+already `10.1.104.34`, with the pub/sub subscriber stuck in `reconnecting`. Three
+rules prevent that:
+
+- **A non-ready client is never reused.** `connect()` drops a client whose status is
+  not `ready` before resolving; a client whose socket ends clears `this.client` via
+  its `end` listener.
+- **`subscribeChannels` attaches both channels in one call and drops a non-ready
+  subscriber.** The old `subscribe()` returned early whenever `this.subscriber` was
+  non-null, so after the socket died the reconnect loop never re-resolved the
+  master — the pod stayed NotReady indefinitely. Now the stale subscriber is
+  discarded and the master is resolved again.
+- **`reset()` drops the subscriber too**, not only the read client: a pub/sub socket
+  still attached to a demoted master is not where the new master publishes.
 
 ### 5.2 Compression transparency
 

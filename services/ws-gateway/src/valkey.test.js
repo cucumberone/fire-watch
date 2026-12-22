@@ -487,7 +487,7 @@ test('every method index.js calls exists on the reader', () => {
     'ackAlert', 'appendJournal', 'closeAlert', 'deleteEvent', 'deleteEvents', 'isSubscribed', 'readSeverityColors', 'writeSeverityColors', 'readEventTtlDays', 'writeEventTtlDays', 'readStormEvents', 'dismissStormEvents',
     'ping', 'publish', 'quit', 'readAcks', 'readAlert', 'readAllEvents',
     'readClosedAlerts', 'readEvent', 'readEvents', 'readIndex',
-    'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe',
+    'readIndexRange', 'readJournals', 'readOpenAlerts', 'subscribe', 'subscribeChannels',
   ];
   const r = new ValkeyReader(cfg, log);
   const missing = used.filter((m) => typeof r[m] !== 'function');
@@ -506,4 +506,173 @@ test('ping reports up when the socket answers', async () => {
   const r = new ValkeyReader(cfg, log);
   r.connect = async () => ({ async ping() { return 'PONG'; } });
   assert.equal(await r.ping(), true);
+});
+
+// ------------------------------------------------- reconnect hardening
+//
+// Regression for the failover hang: after the Valkey StatefulSet restarted, the
+// gateway kept retrying the OLD master pod IP and its subscriber stayed in
+// "reconnecting" forever. `isSubscribed()` was false, but `subscribe()` saw a
+// non-null `this.subscriber` and returned early, so the reconnect loop spun
+// without ever resolving the new master through Sentinel.
+
+/** A hand-rolled ioredis stand-in whose status the test drives. */
+function fakeRedis(host) {
+  const handlers = new Map();
+  const r = {
+    host,
+    status: 'wait',
+    disconnected: 0,
+    subscribed: [],
+    on(evt, fn) {
+      if (!handlers.has(evt)) handlers.set(evt, []);
+      handlers.get(evt).push(fn);
+      return r;
+    },
+    emit(evt, ...args) {
+      for (const fn of handlers.get(evt) || []) fn(...args);
+    },
+    async connect() { r.status = 'ready'; },
+    async subscribe(...channels) { r.subscribed.push(...channels); },
+    disconnect() { r.disconnected += 1; r.status = 'end'; },
+    async ping() { return 'PONG'; },
+  };
+  return r;
+}
+
+test('subscribeChannels re-resolves the master when the subscriber is no longer ready', async () => {
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  let resolves = 0;
+  r.resolveMaster = async () => {
+    resolves += 1;
+    return { host: resolves === 1 ? 'old-master' : 'new-master', port: 6379 };
+  };
+  const built = [];
+  r._newRedis = (master) => {
+    const c = fakeRedis(master.host);
+    built.push(c);
+    return c;
+  };
+
+  const events = [];
+  await r.subscribeChannels({ 'ch:events': (m) => events.push(m) });
+  assert.equal(built[0].host, 'old-master');
+
+  // Simulate the old master going away: ioredis ends the socket and, because
+  // retryStrategy returns null, never reconnects to that address.
+  built[0].status = 'end';
+  built[0].emit('end');
+  assert.equal(await r.isSubscribed(), false, 'a dead subscriber is not subscribed');
+
+  const alerts = [];
+  await r.subscribeChannels({ 'ch:alerts': (m) => alerts.push(m) });
+  assert.equal(resolves, 2, 'the master must be resolved again, not reused');
+  assert.equal(built.length, 2);
+  assert.equal(built[1].host, 'new-master', 'the new subscriber dials the new master');
+  assert.notEqual(r.subscriber, built[0], 'the dead subscriber is never reused');
+  assert.deepEqual(built[1].subscribed, ['ch:alerts']);
+  assert.equal(await r.isSubscribed(), true);
+});
+
+test('subscribeChannels routes each channel to its own handler and drops a failed connect', async () => {
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  r.resolveMaster = async () => ({ host: 'm', port: 6379 });
+  const built = [];
+  r._newRedis = () => {
+    const c = fakeRedis('m');
+    c.connect = async () => { throw new Error('connect ECONNREFUSED'); };
+    built.push(c);
+    return c;
+  };
+
+  await assert.rejects(() => r.subscribeChannels({ a: () => {}, b: () => {} }), /ECONNREFUSED/);
+  assert.equal(r.subscriber, null, 'a failed subscribe leaves no dead subscriber behind');
+  assert.equal(built[0].disconnected, 1);
+
+  const next = fakeRedis('m');
+  r._newRedis = () => next;
+  const seen = [];
+  await r.subscribeChannels({
+    events: (m) => seen.push(`e:${m}`),
+    alerts: () => { throw new Error('handler bug'); },
+  });
+  next.emit('message', 'events', 'one');
+  // A handler throw must not escape and kill the shared pub/sub socket.
+  assert.doesNotThrow(() => next.emit('message', 'alerts', 'two'));
+  assert.deepEqual(seen, ['e:one']);
+  assert.equal(await r.isSubscribed(), true);
+});
+
+test('connect drops a dead client and re-resolves the master on the next call', async () => {
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  let resolves = 0;
+  r.resolveMaster = async () => {
+    resolves += 1;
+    return { host: resolves === 1 ? 'old-master' : 'new-master', port: 6379 };
+  };
+  const built = [];
+  r._newRedis = (master) => {
+    const c = fakeRedis(master.host);
+    built.push(c);
+    return c;
+  };
+
+  const first = await r.connect();
+  assert.equal(first.host, 'old-master');
+  assert.equal(resolves, 1);
+
+  // The old master is gone; the client's socket ends and retryStrategy is null.
+  first.status = 'end';
+  first.emit('end');
+  assert.equal(r.client, null, 'an ended client is never handed out again');
+
+  const second = await r.connect();
+  assert.equal(resolves, 2, 'connect() re-resolves instead of reusing the dead address');
+  assert.equal(second.host, 'new-master');
+  assert.equal(await r.ping(), true);
+});
+
+test('connect() discards a client whose ping fails instead of publishing it', async () => {
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  r.resolveMaster = async () => ({ host: 'm', port: 6379 });
+  const built = [];
+  r._newRedis = (master) => {
+    const c = fakeRedis(master.host);
+    c.ping = async () => { throw new Error('READONLY'); };
+    built.push(c);
+    return c;
+  };
+
+  await assert.rejects(() => r.connect(), /READONLY/);
+  assert.equal(r.client, null);
+  assert.equal(built[0].disconnected, 1);
+  assert.equal(r._connecting, null, 'a failed connect does not poison later calls');
+});
+
+test('reset() drops both the read client and the pub/sub subscriber', async () => {
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  r.resolveMaster = async () => ({ host: 'm', port: 6379 });
+  r._newRedis = (master) => fakeRedis(master.host);
+
+  await r.connect();
+  await r.subscribeChannels({ events: () => {} });
+  await r.reset();
+  assert.equal(r.client, null);
+  assert.equal(r.subscriber, null);
+  assert.equal(await r.isSubscribed(), false);
+});
+
+test('_newRedis does not let ioredis retry the old master address by itself', () => {
+  // A built-in retry reconnects to the same host. After a failover that host is
+  // the old master's pod IP, which is exactly the loop the reconnect path must
+  // avoid — the master has to be resolved through Sentinel instead.
+  const r = new ValkeyReader({ ...cfg, sentinels: [{ host: 's1', port: 26379 }] }, log);
+  const c = r._newRedis({ host: 'm', port: 6379 });
+  try {
+    assert.equal(c.options.retryStrategy(), null);
+    assert.equal(c.options.enableOfflineQueue, false);
+    assert.equal(c.options.lazyConnect, true);
+  } finally {
+    try { c.disconnect(); } catch { /* ignore */ }
+  }
 });

@@ -103,6 +103,53 @@ export class ValkeyReader {
     this._connecting = null;
   }
 
+  /**
+   * Build a client for one resolved master.
+   *
+   * `retryStrategy: () => null` is deliberate. ioredis's retry reconnects to the
+   * SAME host, and after a failover that host is the old master's pod IP — a pod
+   * that may be gone. Observed on a Valkey StatefulSet restart: a client kept
+   * logging `connect ETIMEDOUT 10.1.135.49` while the new master was already
+   * 10.1.104.34, and the pub/sub subscriber never re-resolved because it was
+   * still "reconnecting" to the dead address. Losing the socket must therefore
+   * drop the client and let the caller re-resolve through Sentinel.
+   */
+  _newRedis(master) {
+    return new Redis({
+      host: master.host,
+      port: master.port,
+      password: this.cfg.valkeyPassword,
+      // lazyConnect + explicit connect(). With enableOfflineQueue:false any command
+      // sent before the socket is ready is rejected with
+      //   "Stream isn't writeable and enableOfflineQueue options is false"
+      // so issuing ping() right after the constructor was a race. The gateway lost
+      // it at boot and logged "subscribe failed, retrying in 3s".
+      lazyConnect: true,
+      enableOfflineQueue: false,
+      maxRetriesPerRequest: 2,
+      connectTimeout: 5000,
+      retryStrategy: () => null,
+    });
+  }
+
+  static isReady(client) {
+    return Boolean(client && client.status === 'ready');
+  }
+
+  /** Forget the read client without trusting its socket. */
+  dropClient() {
+    const c = this.client;
+    this.client = null;
+    if (c) { try { c.disconnect(); } catch { /* ignore */ } }
+  }
+
+  /** Forget the pub/sub connection without trusting its socket. */
+  dropSubscriber() {
+    const s = this.subscriber;
+    this.subscriber = null;
+    if (s) { try { s.disconnect(); } catch { /* ignore */ } }
+  }
+
   async resolveMaster() {
     let lastErr;
     for (const s of this.cfg.sentinels) {
@@ -152,31 +199,32 @@ export class ValkeyReader {
    * addresses two connect() calls racing each other.
    */
   async connect() {
-    if (this.client && this.client.status === 'ready') return this.client;
+    if (ValkeyReader.isReady(this.client)) return this.client;
     if (this._connecting) return this._connecting;
+
+    // A client that is not ready is either connecting or dead. Drop it before
+    // re-resolving, otherwise every caller would race to overwrite `this.client`
+    // and abandon a socket that is still retrying the old master's IP.
+    this.dropClient();
 
     this._connecting = (async () => {
       const master = await this.resolveMaster();
       this.log.info('resolved valkey master for reads', master);
 
-      const opts = {
-        host: master.host,
-        port: master.port,
-        password: this.cfg.valkeyPassword,
-        // lazyConnect + explicit connect(). With enableOfflineQueue:false any command
-        // sent before the socket is ready is rejected with
-        //   "Stream isn't writeable and enableOfflineQueue options is false"
-        // so issuing ping() right after the constructor was a race. The gateway lost
-        // it at boot and logged "subscribe failed, retrying in 3s".
-        lazyConnect: true,
-        enableOfflineQueue: false,
-        maxRetriesPerRequest: 2,
-        retryStrategy: (times) => Math.min(times * 200, 3000),
-      };
-      const client = new Redis(opts);
+      const client = this._newRedis(master);
       client.on('error', (e) => this.log.warn('read socket error', { err: String(e) }));
-      await client.connect();
-      await client.ping();
+      client.on('end', () => {
+        // A closed socket must never be handed out again: the next call has to
+        // resolve the master through Sentinel, not reuse the dead address.
+        if (this.client === client) this.client = null;
+      });
+      try {
+        await client.connect();
+        await client.ping();
+      } catch (err) {
+        try { client.disconnect(); } catch { /* ignore */ }
+        throw err;
+      }
       // Only publish it once it is usable: a half-open client must never be handed to
       // another caller, or the failure mode above comes straight back.
       this.client = client;
@@ -188,31 +236,68 @@ export class ValkeyReader {
 
   /** Subscribe to a channel. Callback receives the raw message string. */
   async subscribe(channel, onMessage) {
+    return this.subscribeChannels({ [channel]: onMessage });
+  }
+
+  /**
+   * Subscribe one connection to several channels.
+   *
+   * Both channels share the pub/sub socket (websocket-server.md §5). Subscribing
+   * them in one call keeps the reconnect path atomic: either every channel is
+   * attached to a fresh, Sentinel-resolved connection, or the attempt throws and
+   * the connection is discarded for the next loop iteration.
+   */
+  async subscribeChannels(handlers) {
+    const channels = Object.keys(handlers);
     if (this.subscriber) {
-      this.log.debug('already subscribed', { channel });
-      return;
+      if (ValkeyReader.isReady(this.subscriber)) {
+        this.log.debug('already subscribed', { channels });
+        return;
+      }
+      // The subscriber is reconnecting/closed/dead. Keeping it meant the
+      // reconnect loop returned early forever and the pod stayed NotReady while
+      // the old subscriber retried the previous master's pod IP. Drop it and
+      // resolve the current master again.
+      this.log.warn('subscriber not ready, re-resolving master', {
+        status: this.subscriber.status,
+      });
+      this.dropSubscriber();
     }
+
     const master = await this.resolveMaster();
-    this.subscriber = new Redis({
-      host: master.host,
-      port: master.port,
-      password: this.cfg.valkeyPassword,
-      // Same race as connect(): connect explicitly before issuing commands.
-      lazyConnect: true,
-      enableOfflineQueue: false,
-      retryStrategy: (times) => Math.min(times * 200, 3000),
+    this.log.info('resolved valkey master for pub/sub', master);
+
+    const subscriber = this._newRedis(master);
+    subscriber.on('error', (e) => this.log.warn('subscriber socket error', { err: String(e) }));
+    subscriber.on('message', (ch, msg) => {
+      const handler = handlers[ch];
+      if (!handler) return;
+      try {
+        handler(msg);
+      } catch (err) {
+        // A handler throw must not take the shared socket down for every other
+        // channel on this pod.
+        this.log.error('pub/sub handler threw', { channel: ch, err: String(err) });
+      }
     });
-    this.subscriber.on('error', (e) => this.log.warn('subscriber socket error', { err: String(e) }));
-    this.subscriber.on('message', (ch, msg) => {
-      if (ch === channel) onMessage(msg);
+    subscriber.on('end', () => {
+      if (this.subscriber === subscriber) this.subscriber = null;
     });
-    await this.subscriber.connect();
-    await this.subscriber.subscribe(channel);
-    this.log.info('subscribed', { channel });
+    try {
+      await subscriber.connect();
+      await subscriber.subscribe(...channels);
+    } catch (err) {
+      // A failed subscribe must not leave a dead connection behind: the next
+      // attempt has to start from a fresh Sentinel resolution.
+      try { subscriber.disconnect(); } catch { /* ignore */ }
+      throw err;
+    }
+    this.subscriber = subscriber;
+    this.log.info('subscribed', { channels });
   }
 
   async isSubscribed() {
-    return Boolean(this.subscriber && this.subscriber.status === 'ready');
+    return ValkeyReader.isReady(this.subscriber);
   }
 
   /** Read bare keys in a time window from the per-device index. */
@@ -749,12 +834,17 @@ export class ValkeyReader {
     });
   }
 
-  /** Drop the client so the next call re-resolves the master. */
+  /**
+   * Drop the clients so the next call re-resolves the master.
+   *
+   * The subscriber is dropped too. After a failover the old master is demoted,
+   * and a pub/sub socket still attached to it is either closed or no longer
+   * where the new master publishes; keeping it would leave the gateway "ready"
+   * while it silently stopped receiving events.
+   */
   async reset() {
-    if (this.client) {
-      try { this.client.disconnect(); } catch { /* ignore */ }
-    }
-    this.client = null;
+    this.dropClient();
+    this.dropSubscriber();
   }
 
   /**
@@ -1110,5 +1200,7 @@ export class ValkeyReader {
     for (const c of [this.client, this.subscriber]) {
       if (c) { try { await c.quit(); } catch { /* ignore */ } }
     }
+    this.client = null;
+    this.subscriber = null;
   }
 }

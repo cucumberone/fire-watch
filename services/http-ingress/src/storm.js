@@ -43,6 +43,12 @@ export function stormRecordKey(device, eventKey) {
   return `storm:rec:${stormKey(device, eventKey).slice('storm:'.length)}`;
 }
 
+/** The display summary of a normalised event, if it has one. */
+function summaryOf(evt) {
+  const msg = evt?.payload?.msg ?? evt?.payload?.EVT_Summary ?? evt?.summary ?? '';
+  return typeof msg === 'string' ? msg : String(msg ?? '');
+}
+
 /** Count events per (device, event key) pair. */
 export function stormCounts(events) {
   const counts = new Map();
@@ -52,9 +58,14 @@ export function stormCounts(events) {
     if (typeof device !== 'string' || device === '') continue;
     if (typeof eventKey !== 'string' || eventKey === '') continue;
     const key = stormKey(device, eventKey);
+    const summary = summaryOf(evt);
     const entry = counts.get(key);
-    if (entry) entry.count += 1;
-    else counts.set(key, { count: 1, device, eventKey });
+    if (entry) {
+      entry.count += 1;
+      if (!entry.summary && summary) entry.summary = summary;
+    } else {
+      counts.set(key, { count: 1, device, eventKey, summary });
+    }
   }
   return counts;
 }
@@ -86,7 +97,7 @@ export async function checkStorm(events, config, valkey, log) {
     return n
   `;
 
-  for (const [key, { count, device, eventKey }] of counts) {
+  for (const [key, { count, device, eventKey, summary }] of counts) {
     try {
       const n = Number(await valkey.write((c) => c.eval(
         script, 1, key, String(count), String(windowMs),
@@ -94,7 +105,7 @@ export async function checkStorm(events, config, valkey, log) {
       if (n > limit) {
         const retryAfterSec = Math.max(1, Math.ceil(windowMs / 1000));
         log.warn('storm shed', { device, eventKey, count, total: n, limit, windowMs });
-        await recordBreach(device, eventKey, n, count, limit, windowMs, config, valkey, log);
+        await recordBreach(device, eventKey, n, count, limit, windowMs, config, valkey, log, summary);
         return { allowed: false, device, eventKey, retryAfterSec };
       }
     } catch (err) {
@@ -112,7 +123,7 @@ export async function checkStorm(events, config, valkey, log) {
  * `configuration.storm.record_ttl_ms` so a culprit stays visible briefly after the
  * storm. Best-effort: a failed record must not turn a shed into an accepted event.
  */
-async function recordBreach(device, eventKey, peak, shed, limit, windowMs, config, valkey, log) {
+async function recordBreach(device, eventKey, peak, shed, limit, windowMs, config, valkey, log, summary = '') {
   const key = stormRecordKey(device, eventKey);
   const ttlMs = config.recordTtlMs;
   const script = `
@@ -126,6 +137,9 @@ async function recordBreach(device, eventKey, peak, shed, limit, windowMs, confi
       'windowMs', ARGV[5],
       'lastBreachAt', ARGV[6])
     redis.call('HINCRBY', KEYS[1], 'shed', ARGV[7])
+    if ARGV[9] ~= '' then
+      redis.call('HSET', KEYS[1], 'summary', ARGV[9])
+    end
     redis.call('PEXPIRE', KEYS[1], ARGV[8])
     return 1
   `;
@@ -134,6 +148,7 @@ async function recordBreach(device, eventKey, peak, shed, limit, windowMs, confi
       script, 1, key,
       String(peak), String(device), String(eventKey), String(limit),
       String(windowMs), String(Date.now()), String(shed), String(ttlMs),
+      String(summary ?? ''),
     ));
   } catch (err) {
     log.warn('storm record write failed', { device, eventKey, err: String(err) });

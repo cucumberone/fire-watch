@@ -2013,6 +2013,13 @@ test('Reporting is a top-level nav option backed by the report op', () => {
   assert.match(appSrc, /onQueryPatch=\{setReportQuery\}/);
 });
 
+test('the header shows the flame mark next to Fire Watch', () => {
+  assert.match(appSrc, /function FireWatchLogo\(\)/);
+  assert.match(appSrc, /<FireWatchLogo \/>/);
+  assert.match(appSrc, /<Typography variant="h1">Fire Watch<\/Typography>/);
+  assert.doesNotMatch(appSrc, /<Typography variant="h1"[^>]*>Fire-Watch<\/Typography>/);
+});
+
 test('History window offers last 6 hours and last 7 days', () => {
   assert.match(appSrc, /\{ id: '6h', label: 'last 6 hours' \}/);
   assert.match(appSrc, /\{ id: '7d', label: 'last 7 days' \}/);
@@ -2036,7 +2043,7 @@ test('the Event Storm tab is a query-backed tab with its own badge', () => {
   assert.match(appSrc, /loadStormEvents\(\)/);
   assert.match(appSrc, /storm: stormCount === null \? storm\.events\.length : stormCount/);
   assert.match(appSrc, /if \(frame\.op === 'stormSummary'\)/);
-  assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'\]/);
+  assert.match(appSrc, /const STORM_COLS = \['Device', 'Event key', 'Summary', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'\]/);
 });
 
 test('Event Storm summary updates the open tab list, not only its badge', () => {

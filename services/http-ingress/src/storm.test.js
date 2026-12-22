@@ -103,7 +103,7 @@ test('fails open when Valkey cannot answer the check', async () => {
 test('a shed writes a breach record for the Event Storm tab', async () => {
   const v = fakeValkey(() => 120);
   const res = await checkStorm(
-    [{ source: 'dev-a', type: 'check' }],
+    [{ source: 'dev-a', type: 'check', payload: { msg: 'disk almost full' } }],
     baseCfg,
     v,
     log,
@@ -111,12 +111,13 @@ test('a shed writes a breach record for the Event Storm tab', async () => {
   assert.equal(res.allowed, false);
   assert.equal(v.writes.length, 1);
   assert.match(v.writes[0].key, /^storm:rec:[0-9a-f]{32}$/);
-  // argv: peak, device, eventKey, limit, windowMs, now, shed, ttl
+  // argv: peak, device, eventKey, limit, windowMs, now, shed, ttl, summary
   assert.equal(v.writes[0].argv[0], '120');
   assert.equal(v.writes[0].argv[1], 'dev-a');
   assert.equal(v.writes[0].argv[2], 'check');
   assert.equal(v.writes[0].argv[3], '100');
   assert.equal(v.writes[0].argv[4], '1000');
+  assert.equal(v.writes[0].argv[8], 'disk almost full');
 });
 
 test('no breach record is written when events are allowed', async () => {

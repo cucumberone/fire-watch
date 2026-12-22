@@ -289,10 +289,11 @@ Two more tables have their own fixed columns:
 |---|---|
 | Severity | Device |
 | Received | Event key |
-| Summary | Configured (`limit / windowMs`) |
-| Device | Peak |
-| Event key | Shed |
-| Key | Last breach |
+| Summary | Summary |
+| Device | Configured (`limit / windowMs`) |
+| Event key | Peak |
+| Key | Shed |
+| | Last breach |
 | | Action (Dismiss) |
 
 **The alert table has no Key column.** It used to be last, on the reasoning that a
@@ -1249,8 +1250,9 @@ Theme and row-colour preferences survive a pod replacement: they are in `localSt
 
 A board tab listing the breaching `(device, eventKey)` pairs recorded by the
 http-ingress storm protection ([http-ingress.md](http-ingress.md) §5.1). Columns:
-**Device**, **Event key**, **Configured** (`limit / windowMs` recorded at breach
-time), **Peak**, **Shed**, **Last breach**, **Action** (`Dismiss` button). Backed
+**Device**, **Event key**, **Summary** (the event summary recorded at breach time),
+**Configured** (`limit / windowMs` recorded at breach time), **Peak**, **Shed**,
+**Last breach**, **Action** (`Dismiss` button). Backed
 by `op: stormEvents` → Valkey `storm:rec:*` (written only on a shed,
 `configuration.storm.record_ttl_ms` TTL, default 1 h). Has its own tab badge (number of
 breaching pairs) and a `Refresh` button; fetched when the tab is selected, on every

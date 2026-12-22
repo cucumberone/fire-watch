@@ -400,7 +400,7 @@ test('invalid stored event TTL is surfaced instead of silently defaulted', async
 
 test('readStormEvents scans storm:rec:* and sorts by last breach', async () => {
   const hashes = {
-    'storm:rec:aa': { device: 'dev-a', eventKey: 'check', peak: '120', shed: '20', limit: '100', windowMs: '1000', lastBreachAt: '100' },
+    'storm:rec:aa': { device: 'dev-a', eventKey: 'check', summary: 'disk almost full', peak: '120', shed: '20', limit: '100', windowMs: '1000', lastBreachAt: '100' },
     'storm:rec:bb': { device: 'dev-b', eventKey: 'other', peak: '300', shed: '5', limit: '100', windowMs: '1000', lastBreachAt: '200' },
   };
   const client = {
@@ -418,6 +418,7 @@ test('readStormEvents scans storm:rec:* and sorts by last breach', async () => {
   assert.equal(out[0].device, 'dev-b', 'newest breach first');
   assert.equal(out[0].peak, 300);
   assert.equal(out[1].eventKey, 'check');
+  assert.equal(out[1].summary, 'disk almost full');
   assert.equal(out[1].hash, 'aa');
 });
 

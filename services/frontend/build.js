@@ -254,6 +254,26 @@ tbody tr { scroll-margin-top: 2.2rem; }
    three row components. */
 tr.retirement td { opacity:.55; }
 tr.retirement td:first-child { opacity:1; }
+/* Fire Watch header mark: a gradient flame with side licks and drifting sparks.
+   The outer flame stays still; the inner core flickers and the licks sway, so it
+   reads as fire rather than a static icon. Motion is off under reduced-motion. */
+.fw-flame { display:block; overflow:visible; flex:0 0 auto;
+            filter:drop-shadow(0 0 5px rgba(255,115,45,.65)); }
+.fw-flame-inner { transform-origin:50% 85%; }
+.fw-flame-lick { transform-origin:50% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .fw-flame-inner { animation:fw-flicker .85s ease-in-out infinite alternate; }
+  .fw-flame-lick { animation:fw-lick 1.4s ease-in-out infinite alternate; }
+}
+@keyframes fw-flicker {
+  from { transform:scaleY(.93) scaleX(.97); opacity:.85; }
+  to   { transform:scaleY(1.07) scaleX(1.03); opacity:1; }
+}
+@keyframes fw-lick {
+  from { transform:rotate(-3deg) scaleY(.9); opacity:.8; }
+  to   { transform:rotate(3deg) scaleY(1.08); opacity:1; }
+}
+
 /* Left navigation rail.
 
    A fixed-width column in the flex row below the header, NOT an overlay: the board

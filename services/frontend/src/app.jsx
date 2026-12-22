@@ -178,8 +178,8 @@ const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Device', 'Event key', 
 // The Event Storm tab: one row per breaching (device, event key) pair, newest
 // breach first. Event key and device are separate columns; the configured
 // limit/window recorded at breach time is shown alongside the observed peak.
-const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'];
-const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190, 110];
+const STORM_COLS = ['Device', 'Event key', 'Summary', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'];
+const STORM_DEFAULT_W = [160, 220, 300, 200, 80, 80, 190, 110];
 const HISTORY_DEFAULT_W = [96, 172, 380, 160, 220, 240];
 
 /**
@@ -4242,6 +4242,34 @@ function IngestSchemaPanel({ contract, onSave, operatorName }) {
   );
 }
 
+/**
+ * The Fire Watch mark: a three-tongue flame with side licks and two sprites.
+ *
+ * Inline SVG (no bundle request, theme-independent). Gradient ids are fixed
+ * because the header renders exactly one mark.
+ */
+function FireWatchLogo() {
+  return (
+    <svg className="fw-flame" width="24" height="24" viewBox="0 0 24 24"
+         aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="fwFlameGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff08a" />
+          <stop offset=".45" stopColor="#ff8a1f" />
+          <stop offset="1" stopColor="#d62216" />
+        </linearGradient>
+      </defs>
+      <path fill="url(#fwFlameGrad)" d="M12.2 1.4c1.6 2.5 1.7 4.5.5 6.4 1.2-.5 2-1.5 2.5-2.7 1.9 2.2 3.3 4.7 3.4 7.9.1 4.4-2.7 7.6-6.6 7.6s-6.6-2.9-6.6-7.4c0-2.8 1.3-4.8 3.1-6.8.5 1.2 1.1 2.1 1.9 2.9C9.8 7.4 10.2 4.2 12.2 1.4z" />
+      <path className="fw-flame-lick" fill="#ff6a1a" opacity=".95" d="M6.3 9.7c-1.3 1.5-2 3-2 4.9 0 2.6 1.4 4.4 3.4 5.2-2.9-.2-5.1-2.5-5.1-5.7 0-1.6.6-3 1.7-4.2.6.5 1.3.7 2 .8z" />
+      <path className="fw-flame-lick" fill="#ff6a1a" opacity=".95" d="M17.8 9.6c1.4 1.5 2.1 3 2.1 4.9 0 2.6-1.4 4.4-3.4 5.2 2.9-.2 5.1-2.5 5.1-5.7 0-1.6-.6-3-1.7-4.2-.6.5-1.3.7-2 .8z" />
+      <path className="fw-flame-inner" fill="#fff8cc" d="M12.1 11.4c1 1.6 1.6 2.7 1.6 3.9 0 1.7-.8 2.7-1.6 2.7-.9 0-1.6-1-1.6-2.7 0-1.2.6-2.3 1.6-3.9z" />
+      <circle cx="5.2" cy="5.5" r=".9" fill="#ffb02e" opacity=".9" />
+      <circle cx="18.8" cy="4.6" r=".7" fill="#ff8a1f" opacity=".85" />
+      <circle cx="16.9" cy="2.3" r=".55" fill="#ffd452" opacity=".8" />
+    </svg>
+  );
+}
+
 function App() {
   const { config, error } = useConfig();
   const {
@@ -4642,9 +4670,9 @@ function App() {
   const selectedAlertKeys = alertsSel.liveKeys;
 
   if (error) {
-    return <main><h1>Fire-Watch</h1><p className="error">Cannot load config.json: {error}</p></main>;
+    return <main><h1>Fire Watch</h1><p className="error">Cannot load config.json: {error}</p></main>;
   }
-  if (!config) return <main><h1>Fire-Watch</h1><p className="dim">Loading…</p></main>;
+  if (!config) return <main><h1>Fire Watch</h1><p className="dim">Loading…</p></main>;
 
   return (
     <ThemeProvider theme={theme}>
@@ -4655,7 +4683,10 @@ function App() {
            className={rowColor ? 'color-rows' : ''}>
         <AppBar position="static">
           <Toolbar variant="dense">
-            <Typography variant="h1" sx={{ mr: 1.5 }}>Fire-Watch</Typography>
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, mr: 1.5 }}>
+              <FireWatchLogo />
+              <Typography variant="h1">Fire Watch</Typography>
+            </Box>
             {/*
               Two chips joined by a line: connection → database.
 
@@ -5563,6 +5594,7 @@ function App() {
                   >
                     <td className="mono nowrap">{r.device || '—'}</td>
                     <td className="mono nowrap">{r.eventKey || '—'}</td>
+                    <td className="summary">{r.summary || <span className="dim">—</span>}</td>
                     <td className="mono nowrap">{r.limit} / {r.windowMs} ms</td>
                     <td className="num">{r.peak}</td>
                     <td className="num">{r.shed}</td>

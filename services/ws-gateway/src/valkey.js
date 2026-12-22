@@ -963,6 +963,7 @@ export class ValkeyReader {
           hash: slice[j].slice('storm:rec:'.length),
           device: value.device || '',
           eventKey: value.eventKey || '',
+          summary: value.summary || '',
           peak: Number(value.peak) || 0,
           shed: Number(value.shed) || 0,
           limit: Number(value.limit) || 0,

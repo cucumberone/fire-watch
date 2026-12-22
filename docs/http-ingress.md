@@ -97,8 +97,8 @@ INCRBY storm:<hash> <count in this request>; PEXPIRE on the first write
 - **Fails open**: if the counter check itself cannot reach Valkey, events are
   allowed; the append that follows answers 503 if Valkey is really down.
 - `fw_ingress_shed_total` is exported on `/metrics`; each shed logs `storm shed`.
-- Each shed also writes/updates `storm:rec:<hash>` (`device`, `eventKey`, `peak`,
-  `limit`, `windowMs`, `shed`, `lastBreachAt`) with `configuration.storm.record_ttl_ms` TTL
+- Each shed also writes/updates `storm:rec:<hash>` (`device`, `eventKey`, `summary`,
+  `peak`, `limit`, `windowMs`, `shed`, `lastBreachAt`) with `configuration.storm.record_ttl_ms` TTL
   (default 1 h). `peak` is the highest running counter value observed at a shed
   (it can exceed the limit); `shed` accumulates the number of events in shed
   requests; the TTL is refreshed on every breach. The board's **Event Storm** tab reads those records via the

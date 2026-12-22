@@ -144,6 +144,34 @@ async function reconcile() {
   const podIps = new Map(pods.map((p) => [p.metadata.name, p.status?.podIP]));
   const states = await Promise.all(pods.map((p) => readRole(p, cfg, log)));
 
+  // ---- 2b. Re-read Sentinel after the pod scan ---------------------------
+  //
+  // The first Sentinel answer was taken BEFORE the (multi-second) ROLE scan. A
+  // promotion can land in that gap, and planning against the old answer makes
+  // the bridge demote the freshly promoted master — which is what turned a
+  // rolling-restart failover into a 2-minute outage on 2026-12-22.
+  // Re-reading here shrinks the window and keeps the plan consistent with what
+  // Sentinel decided while we were reading.
+  try {
+    const client = await ensureSentinel();
+    const freshMaster = await getMasterAddr(client, cfg.masterName, log);
+    const freshFlags = await getMasterFlags(client, cfg.masterName, log);
+    if (freshMaster) {
+      if (
+        sentinel.master
+        && (freshMaster.host !== sentinel.master.host || freshMaster.port !== sentinel.master.port)
+      ) {
+        log.info('sentinel master changed during pod scan; using fresh answer', {
+          stale: sentinel.master,
+          fresh: freshMaster,
+        });
+      }
+      sentinel = { master: freshMaster, masterFlags: freshFlags };
+    }
+  } catch (err) {
+    log.warn('sentinel re-read failed; keeping the first answer', { err: String(err) });
+  }
+
   // ---- 3. Plan -----------------------------------------------------------
   const plan = computePlan({
     sentinel,

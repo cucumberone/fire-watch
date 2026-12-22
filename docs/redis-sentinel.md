@@ -78,10 +78,23 @@ server or Sentinel at boot holds the pod NotReady instead of restarting it.
 loop every 5s:
   master := SENTINEL get-master-addr-by-name fire-watch-valkey
   role   := sentinel report of each pod (SENTINEL replicas fire-watch-valkey)
+  master := re-read SENTINEL get-master-addr-by-name (a promotion may land during the ROLE scan)
   rewrite Endpoints/valkey -> the master pod only (or to zero addresses if the guard trips)
   for each replica: if its reported master != master -> REPLICAOF master 6379
+  demote a stray master ONLY when Sentinel's designated master is confirmed ready
+    and reporting role:master; otherwise leave every role untouched this cycle
   optional (FW_ENABLE_FAILOVER_REQUEST=false by default): if master is unreachable and Sentinel is not handling it, request a failover
 ```
+
+**The re-read and the confirmation gate are not defensive extras.** On 2026-12-22 a
+Valkey rolling restart produced a 2m15s write outage because both were missing:
+Sentinel was read BEFORE the multi-second ROLE scan and still named the pod being
+restarted; the promotion of `valkey-2` landed during that scan, so the bridge saw
+`valkey-2` reporting `master`, compared it against its stale `valkey-0` answer, and
+sent `REPLICAOF valkey-0` — **undoing the promotion**. With the endpoint then withheld
+(no master with a replica), ingest was 503 until the next promotion two minutes later.
+Now: a fresh Sentinel answer is taken after the ROLE scan, and a pod is demoted or
+repointed only when the designated master is itself ready and reporting `master`.
 
 Why a controller and not `--replicaof` in the manifest: a hard-coded `--replicaof valkey-0` makes every pod boot believing it is subordinate to `-0`. After a failover that is wrong, and the pod would wipe its data and full-sync from a demoted node.
 

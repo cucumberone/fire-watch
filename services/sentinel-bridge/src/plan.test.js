@@ -203,3 +203,63 @@ test('resolvePodName accepts a pod IP when a name-by-IP map is supplied', () => 
   assert.equal(resolvePodName('10.1.0.10', names, byIp), 'valkey-0');
   assert.equal(resolvePodName('10.9.9.9', names, byIp), null);
 });
+
+// ---------------------------------------------------------------------------
+// Regression from the 2026-12-22 contingency test: the bridge demoted a
+// freshly promoted master because its Sentinel answer was stale.
+//
+// Sentinel still said valkey-0 (the pod being restarted); while the bridge read
+// ROLEs, Sentinel promoted valkey-2. The bridge then saw valkey-2 reporting
+// master and sent REPLICAOF valkey-0 to it — undoing the promotion and holding
+// Endpoints/valkey empty for 2m15s. A pod must not be demoted or repointed
+// unless the designated master is itself confirmed ready and reporting master.
+// ---------------------------------------------------------------------------
+
+test('a freshly promoted master is NOT demoted while the designated master is not confirmed', () => {
+  const sentinel = {
+    master: { host: 'valkey-0.valkey-headless.ns.svc', port: 6379 },
+    masterFlags: ['master'],
+  };
+  const pods = [
+    pod('valkey-0', { role: 'unknown', ready: false, connectedSlaves: 0, replicasOf: null }),
+    pod('valkey-1', { role: 'slave' }),
+    pod('valkey-2', { role: 'master', connectedSlaves: 0, replicasOf: null }),
+  ];
+  const plan = computePlan({ sentinel, pods, cfg });
+  assert.deepEqual(plan.actions, [], 'must not undo a promotion while the sentinel master is unconfirmed');
+  assert.ok(plan.notes.some((n) => n.includes('not demoting valkey-2')));
+});
+
+test('a replica is NOT repointed while the designated master is not confirmed', () => {
+  const sentinel = {
+    master: { host: 'valkey-0.valkey-headless.ns.svc', port: 6379 },
+    masterFlags: ['master'],
+  };
+  const pods = [
+    pod('valkey-0', { role: 'slave', ready: true, connectedSlaves: 0, replicasOf: { host: 'somewhere', port: 6379 } }),
+    pod('valkey-1', { role: 'slave', replicasOf: { host: 'valkey-9.x', port: 6379 } }),
+    pod('valkey-2', { role: 'slave' }),
+  ];
+  const plan = computePlan({ sentinel, pods, cfg });
+  assert.ok(
+    !plan.actions.some((a) => a.type === 'replicaof'),
+    'a replica of the wrong master is left alone until the master is confirmed',
+  );
+  assert.ok(plan.notes.some((n) => n.includes('not repointing valkey-1')));
+});
+
+test('split-brain repair still happens when the designated master is confirmed', () => {
+  const sentinel = {
+    master: { host: 'valkey-2.valkey-headless.ns.svc', port: 6379 },
+    masterFlags: ['master'],
+  };
+  const pods = [
+    pod('valkey-0', { role: 'master', connectedSlaves: 2, replicasOf: null }),
+    pod('valkey-1', { role: 'slave' }),
+    pod('valkey-2', { role: 'master', connectedSlaves: 1, replicasOf: null }),
+  ];
+  const plan = computePlan({ sentinel, pods, cfg });
+  const demote = plan.actions.find((a) => a.pod === 'valkey-0');
+  assert.ok(demote, 'stray master still demoted when the real master is confirmed');
+  assert.equal(demote.type, 'replicaof');
+});

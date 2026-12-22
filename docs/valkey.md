@@ -294,6 +294,19 @@ The script is therefore a loop, not a timer:
 2. if the growth is 32 MB or more and nothing is already running, `BGREWRITEAOF`;
 3. log the growth on every pass either way.
 
+### 4.2.1.1 The sidecar must exit promptly on SIGTERM
+
+The sidecar shell is **PID 1** of its container, and Linux gives PID 1 no default
+signal dispositions. With a bare `sleep "$INTERVAL"` the sidecar ignored `SIGTERM`
+and was only killed when the pod's 120s grace expired — which held the pod in
+`Terminating` for the full two minutes during a rolling restart and turned a short
+failover into a 2m15s write outage (the 2026-12-22 contingency test). The script now
+traps `TERM`/`INT` and sleeps with `sleep & wait $!`, so the container exits within a
+second of the signal and the StatefulSet can replace the pod.
+
+The trap is load-bearing, not hygiene: a PID-1 shell that ignores SIGTERM makes every
+rolling restart of Valkey take the full termination grace and stall the rollout.
+
 That last point is not noise. "The AOF never rotated" is otherwise discovered as a
 slow restart months later, with nothing in any log to say when it stopped.
 

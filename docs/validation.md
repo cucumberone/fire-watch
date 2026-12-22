@@ -237,3 +237,17 @@ The password is never read from `.env`: `valkey-cli` runs inside the current
 Valkey master pod and uses the pod's own `VALKEY_PASSWORD` environment variable.
 The script finds the master by asking each `app.kubernetes.io/name=valkey` pod for
 `ROLE`, so it still works after a failover.
+
+### 10.1 Regression from the 2026-12-22 run
+
+The first contingency run was done during a full-stack rollout and lost 4 of 300
+events (events 97–100, all `503 store_unavailable`). The logs show the failure was
+**not** a normal ~10s failover but a 2m15s write outage, caused by two defects:
+
+| Defect | Effect | Fix |
+|---|---|---|
+| `sentinel-bridge` read Sentinel **before** scanning pod roles, then acted on that stale answer | Sentinel still named the pod being restarted while a replica was being promoted; the bridge saw the freshly promoted master reporting `master` and sent `REPLICAOF` to it, **undoing the promotion**; endpoints stayed empty for 2m15s | Re-read Sentinel after the ROLE scan ([redis-sentinel.md](redis-sentinel.md) §4); demote/repoint only when the designated master is confirmed `ready` and reporting `master` ([plan.js](../services/sentinel-bridge/src/plan.js)) |
+| `aof-rewriter` sidecar ran as PID 1 with no signal trap and a foreground `sleep 300` | It ignored `SIGTERM` and was killed only at the 120s grace expiry, holding each Valkey pod in `Terminating` for 2 minutes and stalling the rollout | Trap `TERM`/`INT` and sleep with `sleep & wait` ([valkey.md](valkey.md) §4.2.1.1) |
+| `FW_INGEST_RETRY_BUDGET_MS` was 8s, shorter than a real failover | Requests retrying across the failover still returned 503 | Raised to 15000ms with 7 attempts ([http-ingress.md](http-ingress.md) §2.1); nginx `proxy_read_timeout` 30s |
+
+Re-run the contingency test **without** a concurrent rollout to get a clean PASS.

@@ -51,9 +51,14 @@ A request that arrives during a Sentinel failover (`down-after 5s`, quorum, prom
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `FW_INGEST_RETRY_ATTEMPTS` | `5` | attempts including the first try |
+| `FW_INGEST_RETRY_ATTEMPTS` | `7` | attempts including the first try |
 | `FW_INGEST_RETRY_DELAY_MS` | `500` | base delay, doubled per attempt (capped at 5 s) |
-| `FW_INGEST_RETRY_BUDGET_MS` | `8000` | total retry time per request, so the request stays under the LB read timeout |
+| `FW_INGEST_RETRY_BUDGET_MS` | `15000` | total retry time per request, so the request stays under the LB read timeout |
+
+The budget is sized to the whole failover, not just the first error: `down-after 5s`
++ promotion + the promoted master getting its first replica back (`min-replicas-to-write 1`
+answers `NOREPLICAS` until then). The 2026-12-22 contingency test measured a 4-event loss
+with an 8s budget; 15s covers the observed ~10-15s window with margin.
 
 Each retry resets the client so Sentinel is asked for the master again. Only failures **before** the batch is appended are retried (`NOREPLICAS`, `READONLY`, closed socket / connect timeout). A short `WAIT` after a successful `EXEC` (`NOT_REPLICATED`) is **not** retried: the batch may already be in the stream, so it keeps the `503` → nginx retry contract and the idempotent fold absorbs any duplicate.
 
@@ -139,9 +144,9 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_MAX_BODY_BYTES` | `2097152` | request size cap |
 | `FW_MAX_BATCH` | `500` | events per request |
 | `FW_CONFIRM_TIMEOUT_MS` | `10000` | `WAIT` timeout before answering 503 |
-| `FW_INGEST_RETRY_ATTEMPTS` | `5` | bounded retries around the append, including the first try (§2.1) |
+| `FW_INGEST_RETRY_ATTEMPTS` | `7` | bounded retries around the append, including the first try (§2.1) |
 | `FW_INGEST_RETRY_DELAY_MS` | `500` | base backoff between retries, doubled per attempt |
-| `FW_INGEST_RETRY_BUDGET_MS` | `8000` | total in-request retry time before the 503 |
+| `FW_INGEST_RETRY_BUDGET_MS` | `15000` | total in-request retry time before the 503 |
 | `configuration.storm` | `enabled=true`, `max_per_window=100`, `window_ms=1000`, `record_ttl_ms=3600000` | PostgreSQL configuration read by the ingress; set from **Configuration → Event Storm** |
 | `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
@@ -171,8 +176,8 @@ location /events {
     proxy_set_header   X-Request-Id $request_id;
     proxy_connect_timeout 2s;
     # Must cover the worst case of one request: the bounded append retries
-    # (FW_INGEST_RETRY_BUDGET_MS, 8s) plus the WAIT (FW_CONFIRM_TIMEOUT_MS, 10s).
-    proxy_read_timeout    25s;
+    # (FW_INGEST_RETRY_BUDGET_MS, 15s) plus the WAIT (FW_CONFIRM_TIMEOUT_MS, 10s).
+    proxy_read_timeout    30s;
 
     # THE IMPORTANT PART: a 503 means "not accepted, retry".
     # 429 is deliberately NOT listed: the storm counter is shared in Valkey, so
@@ -182,7 +187,7 @@ location /events {
 }
 ```
 
-`proxy_read_timeout` must be longer than `FW_CONFIRM_TIMEOUT_MS`, or nginx gives up before the ingress has decided — and then nginx does not know whether the event was accepted. With the bounded append retry (§2.1) it must also cover `FW_INGEST_RETRY_BUDGET_MS`; `25s` is the safe floor for the defaults (8s + 10s).
+`proxy_read_timeout` must be longer than `FW_CONFIRM_TIMEOUT_MS`, or nginx gives up before the ingress has decided — and then nginx does not know whether the event was accepted. With the bounded append retry (§2.1) it must also cover `FW_INGEST_RETRY_BUDGET_MS`; `30s` is the safe floor for the defaults (15s + 10s).
 
 ## 9. Verification
 

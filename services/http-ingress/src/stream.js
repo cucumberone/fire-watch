@@ -60,9 +60,9 @@ export class StreamWriter {
    * @param {Array<string[]>} entries  field/value arrays, one per event
    */
   async appendBatch(entries) {
-    const attempts = Math.max(1, Number(this.cfg.ingestRetryAttempts ?? 5));
+    const attempts = Math.max(1, Number(this.cfg.ingestRetryAttempts ?? 7));
     const baseDelay = Math.max(0, Number(this.cfg.ingestRetryDelayMs ?? 500));
-    const budgetMs = Math.max(0, Number(this.cfg.ingestRetryBudgetMs ?? 8000));
+    const budgetMs = Math.max(0, Number(this.cfg.ingestRetryBudgetMs ?? 15000));
     const deadline = Date.now() + budgetMs;
 
     let lastErr;

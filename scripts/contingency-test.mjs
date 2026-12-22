@@ -444,6 +444,13 @@ function verifyRecords(ns, pod, cfg, expected) {
 
   for (const e of expected) {
     const r = byKey.get(e.key);
+    // Index membership is checked for every expected key, including records
+    // missing from storage: counting only the records that exist would report a
+    // misleading "300/300 in idx:event:all" when four records are absent.
+    if (!r || typeof r.all !== 'string' || r.all === '') result.allMissing.push(e.key);
+    if (!r || typeof r.open !== 'string' || r.open === '') result.openMissing.push(e.key);
+    if (!r || typeof r.src !== 'string' || r.src === '') result.srcMissing.push(e.key);
+
     if (!r || Number(r.exists) !== 1) {
       result.missing.push(e);
       continue;
@@ -466,9 +473,6 @@ function verifyRecords(ns, pod, cfg, expected) {
     } else if (count !== 1) {
       result.countAnomalies.push({ key: e.key, count });
     }
-    if (typeof r.all !== 'string' || r.all === '') result.allMissing.push(e.key);
-    if (typeof r.open !== 'string' || r.open === '') result.openMissing.push(e.key);
-    if (typeof r.src !== 'string' || r.src === '') result.srcMissing.push(e.key);
   }
   return result;
 }

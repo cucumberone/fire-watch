@@ -60,9 +60,13 @@ export function loadConfig() {
     // immediate 503. Only failures BEFORE the batch is appended are retried;
     // see stream.js. attempts counts the first try. The budget caps total retry
     // time so a request stays under the LB's proxy_read_timeout.
-    ingestRetryAttempts: int('FW_INGEST_RETRY_ATTEMPTS', 5),
+    //
+    // 15s covers the whole failover: down-after 5s + promotion + the promoted
+    // master getting its first replica back (min-replicas-to-write 1 answers
+    // NOREPLICAS until then).
+    ingestRetryAttempts: int('FW_INGEST_RETRY_ATTEMPTS', 7),
     ingestRetryDelayMs: int('FW_INGEST_RETRY_DELAY_MS', 500),
-    ingestRetryBudgetMs: int('FW_INGEST_RETRY_BUDGET_MS', 8000),
+    ingestRetryBudgetMs: int('FW_INGEST_RETRY_BUDGET_MS', 15000),
 
     logLevel: optional('FW_LOG_LEVEL', 'info'),
   };

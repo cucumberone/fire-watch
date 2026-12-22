@@ -84,6 +84,17 @@ export function computePlan({ sentinel, pods, cfg }) {
   const master = pods.find((p) => p.name === masterPodName);
   const sentinelInFailover = isDown(sentinel.masterFlags || []);
 
+  // The designated master must actually be serving as master before we touch
+  // any other pod's role. A Sentinel answer can be a cycle behind a promotion
+  // (or ahead of a pod's own ROLE report): acting on that view is how a freshly
+  // promoted master gets demoted back to a replica of the dying node.
+  //
+  // Observed on the 2026-12-22 contingency test: Sentinel said valkey-0 while
+  // the bridge spent seconds reading ROLEs; the promotion of valkey-2 landed in
+  // that gap. The bridge then saw valkey-2 reporting master and sent REPLICAOF
+  // valkey-0 to it, undoing the promotion and holding endpoints empty for 2m15s.
+  const masterConfirmed = Boolean(master && master.ready && master.role === 'master');
+
   // ------------------------------------------------------- endpoint decision
   //
   // Publish the master endpoint only when all of these hold:
@@ -137,6 +148,13 @@ export function computePlan({ sentinel, pods, cfg }) {
 
     // Not the designated master.
     if (pod.role === 'master') {
+      if (!masterConfirmed) {
+        notes.push(
+          `not demoting ${pod.name}: designated master ${masterPodName} is not confirmed master` +
+            ` (ready=${master?.ready}, role=${master?.role})`,
+        );
+        continue;
+      }
       actions.push({
         type: 'replicaof',
         pod: pod.name,
@@ -152,6 +170,13 @@ export function computePlan({ sentinel, pods, cfg }) {
         ? resolvePodName(pod.replicasOf.host, podNames, podNameByIp)
         : null;
       if (follows !== masterPodName) {
+        if (!masterConfirmed) {
+          notes.push(
+            `not repointing ${pod.name}: designated master ${masterPodName} is not confirmed master` +
+              ` (ready=${master?.ready}, role=${master?.role})`,
+          );
+          continue;
+        }
         actions.push({
           type: 'replicaof',
           pod: pod.name,

@@ -184,7 +184,7 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 | **Event key** | `EVT_EventKey` / the record's `type` |
 | **Key** | the condition it belongs to (`Key` carries the producer message id as a tooltip) |
 
-The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`30d`/`365d` or **custom
+The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`7d`/`30d`/`365d` or **custom
 range…**), a Severity filter, a Show page-size picker (50/100/200) and a Refresh
 button. The custom range opens From/To `datetime-local` pickers and sends explicit
 `sinceMs`/`untilMs` to the gateway. Right-clicking a row opens the inspector
@@ -251,7 +251,7 @@ query. `total` still reports the whole window, so the notice can say
 
 | Field | Default | Note |
 |---|---|---|
-| `range` | `24h` | `15m`, `1h`, `6h`, `24h`, `3d`. Anything else falls back to `24h` rather than erroring |
+| `range` | `24h` | `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `365d`. Anything else falls back to `24h` rather than erroring |
 | `limit` | 1000 | clamped; a full page sets `truncated` |
 | `key` | — | one condition's deliveries. A malformed key is **rejected**, not ignored |
 

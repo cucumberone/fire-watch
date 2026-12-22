@@ -156,8 +156,12 @@ test('history defaults to 24h and the max page', () => {
   assert.equal(v.key, null);
 });
 
-test('history supports the one-year default retention window', () => {
+test('history supports the seven-day and one-year retention windows', () => {
+  assert.equal(HISTORY_RANGES['7d'], 7 * 24 * 60 * 60 * 1000);
   assert.equal(HISTORY_RANGES['365d'], 365 * 24 * 60 * 60 * 1000);
+  const v = validateHistoryQuery({ op: 'history', range: '7d' }, { now: 1000 * 60 * 60 * 24 * 30 });
+  assert.equal(v.range, '7d');
+  assert.equal(v.untilMs - v.sinceMs, 7 * 24 * 60 * 60 * 1000);
 });
 
 test('history falls back to 24h for an unknown range rather than erroring', () => {

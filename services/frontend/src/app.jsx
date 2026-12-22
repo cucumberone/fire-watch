@@ -275,7 +275,9 @@ const ALL_RANGES = [
 const HISTORY_RANGES = [
   { id: '15m', label: 'last 15 minutes' },
   { id: '1h', label: 'last hour' },
+  { id: '6h', label: 'last 6 hours' },
   { id: '24h', label: 'last 24 hours' },
+  { id: '7d', label: 'last 7 days' },
   { id: '30d', label: 'last 30 days' },
   { id: '365d', label: 'last 365 days' },
 ];

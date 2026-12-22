@@ -1968,6 +1968,11 @@ test('blendHex mixes toward the base', () => {
   assert.equal(blendHex('#000000', '#ffffff', 0.5), '#808080');
 });
 
+test('History window offers last 6 hours and last 7 days', () => {
+  assert.match(appSrc, /\{ id: '6h', label: 'last 6 hours' \}/);
+  assert.match(appSrc, /\{ id: '7d', label: 'last 7 days' \}/);
+});
+
 test('severityPaletteVars emits only changed severities', () => {
   assert.deepEqual(severityPaletteVars(defaultSeverityColors(), false), {});
   const v = severityPaletteVars({ CRITICAL: { color: '#00ff00' } }, false);

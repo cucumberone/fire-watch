@@ -160,14 +160,14 @@ const ALL_EVENT_COLS = ['Severity', 'State', 'First occurrence', 'Last occurrenc
 // what the broker handed us rather than what the dedup decided. A `CLOSE` that the
 // watermark rejects still appears here — which is exactly how "did it arrive twice"
 // becomes answerable.
-const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Event summary', 'Device', 'Event key', 'Key'];
+const HISTORY_COLS = ['Severity', 'Received', 'Summary', 'Device', 'Event key', 'Key'];
 
 // The Event Storm tab: one row per breaching (device, event key) pair, newest
 // breach first. Event key and device are separate columns; the configured
 // limit/window recorded at breach time is shown alongside the observed peak.
 const STORM_COLS = ['Device', 'Event key', 'Configured', 'Peak', 'Shed', 'Last breach', 'Action'];
 const STORM_DEFAULT_W = [160, 220, 200, 80, 80, 190, 110];
-const HISTORY_DEFAULT_W = [96, 172, 260, 300, 160, 220, 240];
+const HISTORY_DEFAULT_W = [96, 172, 380, 160, 220, 240];
 
 /**
  * Page sizes offered by the History tab.
@@ -2598,9 +2598,6 @@ function HistoryRow({ evt, onContextMenu }) {
       <td className="mono">{formatClock(evt.brokerTs)}</td>
       <td className="summary">
         {evt.summary || <span className="dim">—</span>}
-      </td>
-      <td className="summary">
-        {evt.eventSummary || <span className="dim">—</span>}
       </td>
       <td className="mono dim nowrap">{evt.device || evt.source || '—'}</td>
       <td className="mono dim nowrap">{evt.eventKey || evt.type || '—'}</td>

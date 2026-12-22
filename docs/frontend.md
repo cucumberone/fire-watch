@@ -290,10 +290,10 @@ Two more tables have their own fixed columns:
 | Severity | Device |
 | Received | Event key |
 | Summary | Configured (`limit / windowMs`) |
-| Event summary | Peak |
-| Device | Shed |
-| Event key | Last breach |
-| Key | Action (Dismiss) |
+| Device | Peak |
+| Event key | Shed |
+| Key | Last breach |
+| | Action (Dismiss) |
 
 **The alert table has no Key column.** It used to be last, on the reasoning that a
 stable identifier is read once rather than scanned — but that argued for moving it,

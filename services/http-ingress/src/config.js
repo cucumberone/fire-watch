@@ -55,6 +55,14 @@ export function loadConfig() {
     waitReplicas: int('FW_WAIT_REPLICAS', 1),
     // Bounded so one request cannot flood the stream.
     maxBatch: int('FW_MAX_BATCH', 500),
+    // Bounded in-request retries around the append, covering the Sentinel
+    // detection + promotion window so a failover costs latency instead of an
+    // immediate 503. Only failures BEFORE the batch is appended are retried;
+    // see stream.js. attempts counts the first try. The budget caps total retry
+    // time so a request stays under the LB's proxy_read_timeout.
+    ingestRetryAttempts: int('FW_INGEST_RETRY_ATTEMPTS', 5),
+    ingestRetryDelayMs: int('FW_INGEST_RETRY_DELAY_MS', 500),
+    ingestRetryBudgetMs: int('FW_INGEST_RETRY_BUDGET_MS', 8000),
 
     logLevel: optional('FW_LOG_LEVEL', 'info'),
   };

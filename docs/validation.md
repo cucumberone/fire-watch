@@ -47,7 +47,7 @@ Injection: `kubectl delete pod valkey-0` (the master) while the generator runs.
 | Workers | writes fail during the switch (`retry`), entries stay pending and are re-read; no DLQ | worker log `write failed, will retry`; `XLEN fw:stream:dlq` 0 |
 | Restarted `valkey-0` rejoins as replica | yes, as `REPLICAOF` is applied by the bridge, **not** from a stale manifest arg; it loads its own AOF first | `INFO replication` on the restarted pod shows `role:slave`, `master_link_status:up` |
 | Data continuity | no 202'd event lost | generator 202 count vs folded arrivals; `ZCARD idx:event:all` before vs after |
-| Write availability | ≤ 15s of 503s / failed writes | generator and worker logs |
+| Write availability | ≤ 15s of 503s / failed writes, and most requests survive the switch without a 503 thanks to the ingress's bounded in-request retry ([http-ingress.md](http-ingress.md) §2.1) | generator and worker logs |
 
 Then repeat with `SENTINEL failover fire-watch-valkey` to test the controlled path, and verify the bridge does not flap roles afterwards (no repeated `+switch-master` in 10 min).
 

@@ -69,6 +69,12 @@ spec:
             # Bound on WAIT: how long a request waits for replica acknowledgement
             # before answering 503.
             - { name: FW_CONFIRM_TIMEOUT_MS, value: "10000" }
+            # Bounded in-request retries around the append, so a Sentinel failover
+            # turns into latency instead of an immediate 503. Only pre-append
+            # failures are retried; see services/http-ingress/src/stream.js.
+            - { name: FW_INGEST_RETRY_ATTEMPTS, value: "5" }
+            - { name: FW_INGEST_RETRY_DELAY_MS, value: "500" }
+            - { name: FW_INGEST_RETRY_BUDGET_MS, value: "8000" }
 
             # Shared secret the external nginx must send as X-Ingest-Token.
             - name: FW_INGEST_TOKEN

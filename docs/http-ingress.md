@@ -45,6 +45,18 @@ A `202` is only sent after both steps in §3 succeeded.
 
 **`503` must be retryable in nginx.** Without that, the no-data-loss requirement is broken at the ingress boundary rather than inside the cluster. A 503 after `EXEC` but with a short `WAIT` can mean the batch is in the stream *and* will be sent again; that duplicate is harmless (§10, [event-lifecycle.md](event-lifecycle.md) §7).
 
+### 2.1 Bounded in-request retry before 503
+
+A request that arrives during a Sentinel failover (`down-after 5s`, quorum, promotion) fails the append with `NOREPLICAS` or a connection error, even though the same write succeeds once the new master is promoted. The ingress therefore retries the append a few times in-process before answering `503`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `FW_INGEST_RETRY_ATTEMPTS` | `5` | attempts including the first try |
+| `FW_INGEST_RETRY_DELAY_MS` | `500` | base delay, doubled per attempt (capped at 5 s) |
+| `FW_INGEST_RETRY_BUDGET_MS` | `8000` | total retry time per request, so the request stays under the LB read timeout |
+
+Each retry resets the client so Sentinel is asked for the master again. Only failures **before** the batch is appended are retried (`NOREPLICAS`, `READONLY`, closed socket / connect timeout). A short `WAIT` after a successful `EXEC` (`NOT_REPLICATED`) is **not** retried: the batch may already be in the stream, so it keeps the `503` → nginx retry contract and the idempotent fold absorbs any duplicate.
+
 The accepted body shapes are in §11.
 
 ## 3. Durability: XADD + WAIT
@@ -127,6 +139,9 @@ The appender is [`services/http-ingress/src/stream.js`](../services/http-ingress
 | `FW_MAX_BODY_BYTES` | `2097152` | request size cap |
 | `FW_MAX_BATCH` | `500` | events per request |
 | `FW_CONFIRM_TIMEOUT_MS` | `10000` | `WAIT` timeout before answering 503 |
+| `FW_INGEST_RETRY_ATTEMPTS` | `5` | bounded retries around the append, including the first try (§2.1) |
+| `FW_INGEST_RETRY_DELAY_MS` | `500` | base backoff between retries, doubled per attempt |
+| `FW_INGEST_RETRY_BUDGET_MS` | `8000` | total in-request retry time before the 503 |
 | `configuration.storm` | `enabled=true`, `max_per_window=100`, `window_ms=1000`, `record_ttl_ms=3600000` | PostgreSQL configuration read by the ingress; set from **Configuration → Event Storm** |
 | `FW_WAIT_REPLICAS` | `1` | replicas that must acknowledge before 202. Must not exceed `min-replicas-to-write` |
 | `FW_STREAM_KEY` | `fw:stream:ingest` | the stream the workers consume |
@@ -155,7 +170,9 @@ location /events {
     proxy_set_header   X-Ingest-Token $fire_watch_token;
     proxy_set_header   X-Request-Id $request_id;
     proxy_connect_timeout 2s;
-    proxy_read_timeout    15s;   # must exceed FW_CONFIRM_TIMEOUT_MS
+    # Must cover the worst case of one request: the bounded append retries
+    # (FW_INGEST_RETRY_BUDGET_MS, 8s) plus the WAIT (FW_CONFIRM_TIMEOUT_MS, 10s).
+    proxy_read_timeout    25s;
 
     # THE IMPORTANT PART: a 503 means "not accepted, retry".
     # 429 is deliberately NOT listed: the storm counter is shared in Valkey, so
@@ -165,7 +182,7 @@ location /events {
 }
 ```
 
-`proxy_read_timeout` must be longer than `FW_CONFIRM_TIMEOUT_MS`, or nginx gives up before the ingress has decided — and then nginx does not know whether the event was accepted.
+`proxy_read_timeout` must be longer than `FW_CONFIRM_TIMEOUT_MS`, or nginx gives up before the ingress has decided — and then nginx does not know whether the event was accepted. With the bounded append retry (§2.1) it must also cover `FW_INGEST_RETRY_BUDGET_MS`; `25s` is the safe floor for the defaults (8s + 10s).
 
 ## 9. Verification
 
@@ -212,7 +229,7 @@ That last check is the one that matters: **if the ingress ever answers 202 while
 | decompress or inspect `msgc` | compression happens at the worker ([payload-and-compression.md](payload-and-compression.md)); the ingress must not touch payload content |
 | assign the arrival timestamp | the master does that at `XADD` (`*` → entry ID `<ms>-<seq>`), and it is the ordering authority ([event-lifecycle.md](event-lifecycle.md) §2) |
 | deduplicate on `id` | the fold is idempotent per condition key; an ingress-side dedup would need shared state for no gain |
-| retry internally | it returns 5xx and lets nginx retry. An internal retry queue would be a second buffer with its own durability problem |
+| retry the append indefinitely / queue internally | only a bounded number of in-request retries before 5xx (§2.1). An internal retry queue would be a second buffer with its own durability problem |
 | trim the stream | `MAXLEN` would delete entries no worker has processed; the stream is never trimmed ([workers.md](workers.md) §6) |
 | terminate TLS | TLS belongs on the external nginx; in-cluster traffic is plaintext by design ([networking.md](networking.md) §7) |
 

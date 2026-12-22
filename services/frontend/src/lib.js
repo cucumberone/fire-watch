@@ -1422,21 +1422,6 @@ export function linkState(socket, db) {
 }
 
 
-/** Local datetime input value (`YYYY-MM-DDTHH:MM`) for an epoch. */
-export function toDateTimeLocalValue(ms) {
-  const d = new Date(ms);
-  if (!Number.isFinite(d.getTime())) return '';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** Parse a datetime-local value into epoch ms, else NaN. */
-export function fromDateTimeLocalValue(value) {
-  if (typeof value !== 'string' || value.trim() === '') return NaN;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : NaN;
-}
-
 export function isValidHistoryRange(sinceMs, untilMs) {
   return Number.isFinite(sinceMs) && Number.isFinite(untilMs) && sinceMs <= untilMs;
 }

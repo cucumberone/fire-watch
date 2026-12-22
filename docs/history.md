@@ -186,7 +186,7 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 
 The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`7d`/`30d`/`365d` or **custom
 range…**), a Severity filter, a Show page-size picker (50/100/200) and a Refresh
-button. The custom range opens From/To `datetime-local` pickers and sends explicit
+button. The custom range opens From/To MUI date-time pickers and sends explicit
 `sinceMs`/`untilMs` to the gateway. Right-clicking a row opens the inspector
 (Information and Journal); there is no selection or bulk action.
 

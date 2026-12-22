@@ -67,8 +67,6 @@ import {
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
   mergeStormConfig,
-  toDateTimeLocalValue,
-  fromDateTimeLocalValue,
   isValidHistoryRange,
   formatDuration,
   sharePercent,
@@ -1978,6 +1976,16 @@ test('report helpers format durations and shares safely', () => {
   assert.equal(formatDuration(-1), '');
   assert.equal(sharePercent(1, 4), 25);
   assert.equal(sharePercent(2, 0), 0);
+});
+
+test('date-time pickers use MUI X instead of native datetime-local inputs', () => {
+  assert.match(appSrc, /import \{ LocalizationProvider \} from '@mui\/x-date-pickers\/LocalizationProvider'/);
+  assert.match(appSrc, /import \{ AdapterDayjs \} from '@mui\/x-date-pickers\/AdapterDayjs'/);
+  assert.match(appSrc, /import \{ DateTimePicker \} from '@mui\/x-date-pickers\/DateTimePicker'/);
+  assert.match(appSrc, /<LocalizationProvider dateAdapter=\{AdapterDayjs\}>/);
+  assert.match(appSrc, /<DateTimePicker[\s\S]{0,300}label="From"/);
+  assert.match(appSrc, /<DateTimePicker[\s\S]{0,300}label="To"/);
+  assert.doesNotMatch(appSrc, /type="datetime-local"/);
 });
 
 test('Reporting is a top-level nav option backed by the report op', () => {

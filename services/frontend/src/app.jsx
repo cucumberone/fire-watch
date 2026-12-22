@@ -16,6 +16,10 @@ import {
   Paper, Alert as MuiAlert, CircularProgress, Checkbox,
   Menu, Divider, ListItemText,
 } from '@mui/material';
+import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
+import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
+import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
+import dayjs from 'dayjs';
 import {
   DarkMode as DarkModeIcon,
   LightMode as LightModeIcon,
@@ -86,8 +90,6 @@ import {
   STORM_CONFIG_LIMITS,
   isValidStormConfigValue,
   mergeStormConfig,
-  toDateTimeLocalValue,
-  fromDateTimeLocalValue,
   isValidHistoryRange,
   formatDuration,
   sharePercent,
@@ -108,6 +110,14 @@ function formatShortDateTime(ms) {
   if (!Number.isFinite(d.getTime())) return '';
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function toPickerDate(ms) {
+  return Number.isFinite(ms) ? dayjs(ms) : null;
+}
+
+function fromPickerDate(value) {
+  return value && value.isValid() ? value.valueOf() : NaN;
 }
 
 /**
@@ -3592,15 +3602,15 @@ function ReportingPanel({
 }) {
   const [customOpen, setCustomOpen] = useState(false);
   const now = Date.now();
-  const [sinceValue, setSinceValue] = useState(() => toDateTimeLocalValue(now - 24 * 60 * 60 * 1000));
-  const [untilValue, setUntilValue] = useState(() => toDateTimeLocalValue(now));
+  const [sinceValue, setSinceValue] = useState(() => toPickerDate(now - 24 * 60 * 60 * 1000));
+  const [untilValue, setUntilValue] = useState(() => toPickerDate(now));
   useEffect(() => {
     if (!customOpen) return;
-    if (Number.isFinite(sinceMs)) setSinceValue(toDateTimeLocalValue(sinceMs));
-    if (Number.isFinite(untilMs)) setUntilValue(toDateTimeLocalValue(untilMs));
+    if (Number.isFinite(sinceMs)) setSinceValue(toPickerDate(sinceMs));
+    if (Number.isFinite(untilMs)) setUntilValue(toPickerDate(untilMs));
   }, [customOpen]);
-  const sinceMsDraft = fromDateTimeLocalValue(sinceValue);
-  const untilMsDraft = fromDateTimeLocalValue(untilValue);
+  const sinceMsDraft = fromPickerDate(sinceValue);
+  const untilMsDraft = fromPickerDate(untilValue);
   const customValid = isValidHistoryRange(sinceMsDraft, untilMsDraft);
 
   const rows = (report && Array.isArray(report.bySeverity)) ? report.bySeverity : [];
@@ -3673,23 +3683,19 @@ function ReportingPanel({
       {customOpen ? (
         <Stack direction="row" spacing={1}
                sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
-          <TextField
-            type="datetime-local"
+          <DateTimePicker
             label="From"
             value={sinceValue}
-            onChange={(e) => setSinceValue(e.target.value)}
-            slotProps={{ inputLabel: { shrink: true },
-                         htmlInput: { 'aria-label': 'Report from date and time' } }}
-            sx={{ width: 220 }}
+            onChange={setSinceValue}
+            slotProps={{ textField: { sx: { width: 240 },
+                                      htmlInput: { 'aria-label': 'Report from date and time' } } }}
           />
-          <TextField
-            type="datetime-local"
+          <DateTimePicker
             label="To"
             value={untilValue}
-            onChange={(e) => setUntilValue(e.target.value)}
-            slotProps={{ inputLabel: { shrink: true },
-                         htmlInput: { 'aria-label': 'Report to date and time' } }}
-            sx={{ width: 220 }}
+            onChange={setUntilValue}
+            slotProps={{ textField: { sx: { width: 240 },
+                                      htmlInput: { 'aria-label': 'Report to date and time' } } }}
           />
           <Button
             variant="outlined"
@@ -4292,15 +4298,15 @@ function App() {
   const [historySeverity, setHistorySeverity] = useState('');
   const nowMs = Date.now();
   const [historyCustomOpen, setHistoryCustomOpen] = useState(false);
-  const [historySince, setHistorySince] = useState(() => toDateTimeLocalValue(nowMs - 24 * 60 * 60 * 1000));
-  const [historyUntil, setHistoryUntil] = useState(() => toDateTimeLocalValue(nowMs));
+  const [historySince, setHistorySince] = useState(() => toPickerDate(nowMs - 24 * 60 * 60 * 1000));
+  const [historyUntil, setHistoryUntil] = useState(() => toPickerDate(nowMs));
   useEffect(() => {
     if (!historyCustomOpen) return;
-    if (Number.isFinite(history.sinceMs)) setHistorySince(toDateTimeLocalValue(history.sinceMs));
-    if (Number.isFinite(history.untilMs)) setHistoryUntil(toDateTimeLocalValue(history.untilMs));
+    if (Number.isFinite(history.sinceMs)) setHistorySince(toPickerDate(history.sinceMs));
+    if (Number.isFinite(history.untilMs)) setHistoryUntil(toPickerDate(history.untilMs));
   }, [historyCustomOpen]);
-  const historySinceMs = fromDateTimeLocalValue(historySince);
-  const historyUntilMs = fromDateTimeLocalValue(historyUntil);
+  const historySinceMs = fromPickerDate(historySince);
+  const historyUntilMs = fromPickerDate(historyUntil);
   const historyCustomValid = isValidHistoryRange(historySinceMs, historyUntilMs);
 
   const historyRows = useMemo(
@@ -5596,23 +5602,19 @@ function App() {
         {historyCustomOpen ? (
           <Stack direction="row" spacing={1}
                  sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
-            <TextField
-              type="datetime-local"
+            <DateTimePicker
               label="From"
               value={historySince}
-              onChange={(e) => setHistorySince(e.target.value)}
-              slotProps={{ inputLabel: { shrink: true },
-                           htmlInput: { 'aria-label': 'History from date and time' } }}
-              sx={{ width: 220 }}
+              onChange={setHistorySince}
+              slotProps={{ textField: { sx: { width: 240 },
+                                        htmlInput: { 'aria-label': 'History from date and time' } } }}
             />
-            <TextField
-              type="datetime-local"
+            <DateTimePicker
               label="To"
               value={historyUntil}
-              onChange={(e) => setHistoryUntil(e.target.value)}
-              slotProps={{ inputLabel: { shrink: true },
-                           htmlInput: { 'aria-label': 'History to date and time' } }}
-              sx={{ width: 220 }}
+              onChange={setHistoryUntil}
+              slotProps={{ textField: { sx: { width: 240 },
+                                        htmlInput: { 'aria-label': 'History to date and time' } } }}
             />
             <Button
               variant="outlined"
@@ -5801,7 +5803,9 @@ class PaneBoundary extends React.Component {
 }
 
 createRoot(document.getElementById('root')).render(
-  <PaneBoundary name="Fire-Watch">
-    <App />
-  </PaneBoundary>,
+  <LocalizationProvider dateAdapter={AdapterDayjs}>
+    <PaneBoundary name="Fire-Watch">
+      <App />
+    </PaneBoundary>
+  </LocalizationProvider>,
 );

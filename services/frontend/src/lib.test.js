@@ -1988,6 +1988,15 @@ test('date-time pickers use MUI X instead of native datetime-local inputs', () =
   assert.doesNotMatch(appSrc, /type="datetime-local"/);
 });
 
+test('Reporting places the Window selector above the date-time pickers', () => {
+  const panel = appSrc.slice(appSrc.indexOf('function ReportingPanel'), appSrc.indexOf('function pickColors'));
+  const windowAt = panel.indexOf('report-range-label');
+  const pickerAt = panel.indexOf('<DateTimePicker');
+  assert.ok(windowAt > -1 && pickerAt > -1, 'both controls exist');
+  assert.ok(windowAt < pickerAt, 'Window must appear above the custom date-time pickers');
+  assert.match(panel, /slotProps=\{\{ textField: \{ size: 'small'/);
+  assert.match(panel, /slotProps: \{ htmlInput: \{ 'aria-label': 'Report from date and time' \} \}/);
+});
 test('Reporting is a top-level nav option backed by the report op', () => {
   assert.match(appSrc, /\{item\('reporting', 'Reporting', AssessmentIcon\)\}/);
   assert.match(appSrc, /function ReportingPanel/);

@@ -3626,9 +3626,21 @@ function ReportingPanel({
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <Stack direction="row" spacing={1}
              sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
-        <Typography variant="h2">Reporting</Typography>
+        <Typography variant="h2" sx={{ mr: 1 }}>Reporting</Typography>
         <Box sx={{ flex: 1 }} />
-        <FormControl sx={{ width: 170, flex: '0 0 auto' }}>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={loading ? <CircularProgress size={14} /> : <RefreshIcon />}
+          onClick={() => onLoad(range, customRange ? { sinceMs, untilMs } : {})}
+          disabled={loading}
+        >
+          Refresh
+        </Button>
+      </Stack>
+
+      <Stack spacing={1} sx={{ alignItems: 'flex-start', mb: 1.5 }}>
+        <FormControl size="small" sx={{ width: 200 }}>
           <InputLabel id="report-range-label">Window</InputLabel>
           <Select
             labelId="report-range-label"
@@ -3650,70 +3662,61 @@ function ReportingPanel({
             <MenuItem value="custom">custom range…</MenuItem>
           </Select>
         </FormControl>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={loading ? <CircularProgress size={14} /> : <RefreshIcon />}
-          onClick={() => onLoad(range, customRange ? { sinceMs, untilMs } : {})}
-          disabled={loading}
-        >
-          Refresh
-        </Button>
+
+        {!customOpen && customRange && Number.isFinite(sinceMs) && Number.isFinite(untilMs) ? (
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Typography variant="body2" color="text.secondary">
+              Custom range: {formatShortDateTime(sinceMs)} → {formatShortDateTime(untilMs)}
+            </Typography>
+            <Button size="small" variant="text" onClick={() => setCustomOpen(true)}>Edit</Button>
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => {
+                setCustomOpen(false);
+                onQueryPatch({ range: '24h', customRange: false, sinceMs: null, untilMs: null });
+              }}
+            >
+              Clear
+            </Button>
+          </Stack>
+        ) : null}
+
+        {customOpen ? (
+          <Stack direction="row" spacing={1}
+                 sx={{ alignItems: 'center', flexWrap: 'wrap', useFlexGap: true }}>
+            <DateTimePicker
+              label="From"
+              value={sinceValue}
+              onChange={setSinceValue}
+              slotProps={{ textField: { size: 'small', sx: { width: 240 },
+                                        slotProps: { htmlInput: { 'aria-label': 'Report from date and time' } } } }}
+            />
+            <DateTimePicker
+              label="To"
+              value={untilValue}
+              onChange={setUntilValue}
+              slotProps={{ textField: { size: 'small', sx: { width: 240 },
+                                        slotProps: { htmlInput: { 'aria-label': 'Report to date and time' } } } }}
+            />
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!customValid}
+              onClick={() => {
+                onQueryPatch({ customRange: true, sinceMs: sinceMsDraft, untilMs: untilMsDraft });
+                setCustomOpen(false);
+              }}
+            >
+              Apply range
+            </Button>
+            <Button variant="text" size="small" onClick={() => setCustomOpen(false)}>Hide</Button>
+            {!customValid ? (
+              <Typography variant="body2" color="error">From must be earlier than or equal to To.</Typography>
+            ) : null}
+          </Stack>
+        ) : null}
       </Stack>
-
-      {!customOpen && customRange && Number.isFinite(sinceMs) && Number.isFinite(untilMs) ? (
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
-          <Typography variant="body2" color="text.secondary">
-            Custom range: {formatShortDateTime(sinceMs)} → {formatShortDateTime(untilMs)}
-          </Typography>
-          <Button size="small" variant="text" onClick={() => setCustomOpen(true)}>Edit</Button>
-          <Button
-            size="small"
-            variant="text"
-            onClick={() => {
-              setCustomOpen(false);
-              onQueryPatch({ range: '24h', customRange: false, sinceMs: null, untilMs: null });
-            }}
-          >
-            Clear
-          </Button>
-        </Stack>
-      ) : null}
-
-      {customOpen ? (
-        <Stack direction="row" spacing={1}
-               sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
-          <DateTimePicker
-            label="From"
-            value={sinceValue}
-            onChange={setSinceValue}
-            slotProps={{ textField: { sx: { width: 240 },
-                                      htmlInput: { 'aria-label': 'Report from date and time' } } }}
-          />
-          <DateTimePicker
-            label="To"
-            value={untilValue}
-            onChange={setUntilValue}
-            slotProps={{ textField: { sx: { width: 240 },
-                                      htmlInput: { 'aria-label': 'Report to date and time' } } }}
-          />
-          <Button
-            variant="outlined"
-            size="small"
-            disabled={!customValid}
-            onClick={() => {
-              onQueryPatch({ customRange: true, sinceMs: sinceMsDraft, untilMs: untilMsDraft });
-              setCustomOpen(false);
-            }}
-          >
-            Apply range
-          </Button>
-          <Button variant="text" size="small" onClick={() => setCustomOpen(false)}>Hide</Button>
-          {!customValid ? (
-            <Typography variant="body2" color="error">From must be earlier than or equal to To.</Typography>
-          ) : null}
-        </Stack>
-      ) : null}
 
       {error ? (
         <MuiAlert severity="error">Report failed: {error}</MuiAlert>
@@ -5606,15 +5609,15 @@ function App() {
               label="From"
               value={historySince}
               onChange={setHistorySince}
-              slotProps={{ textField: { sx: { width: 240 },
-                                        htmlInput: { 'aria-label': 'History from date and time' } } }}
+              slotProps={{ textField: { size: 'small', sx: { width: 240 },
+                                        slotProps: { htmlInput: { 'aria-label': 'History from date and time' } } } }}
             />
             <DateTimePicker
               label="To"
               value={historyUntil}
               onChange={setHistoryUntil}
-              slotProps={{ textField: { sx: { width: 240 },
-                                        htmlInput: { 'aria-label': 'History to date and time' } } }}
+              slotProps={{ textField: { size: 'small', sx: { width: 240 },
+                                        slotProps: { htmlInput: { 'aria-label': 'History to date and time' } } } }}
             />
             <Button
               variant="outlined"

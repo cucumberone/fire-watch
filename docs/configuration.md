@@ -510,8 +510,9 @@ The left rail also has a top-level **Reporting** entry. It queries PostgreSQL
 `history_events` through the gateway's `op: report` and aggregates every delivery in
 the chosen window: total deliveries, distinct conditions/devices/event keys, deliveries
 by severity, top devices, top event keys, and the busiest conditions with first/last
-timestamps. The MUI date-time picker uses the same preset/custom range contract as History
-(`range`, or explicit `sinceMs`/`untilMs`), so one picker behaviour applies to both.
+timestamps. The reporting panel puts the **Window** selector above the custom MUI
+date-time pickers. It uses the same preset/custom range contract as History (`range`,
+or explicit `sinceMs`/`untilMs`), so one picker behaviour applies to both.
 
 ```json
 {"op":"report","range":"24h"}

@@ -506,9 +506,9 @@ broadcast on `fw:ch:alerts` after a durable write.
 
 ## 13.4 Reporting
 
-The left rail also has a top-level **Reporting** entry. It queries PostgreSQL
-`history_events` through the gateway's `op: report` and aggregates every delivery in
-the chosen window: total deliveries, distinct conditions/devices/event keys, deliveries
+The left rail also has a **Reporting** submenu with two pages: **Report** and
+**Live events**. Report queries PostgreSQL `history_events` through the gateway's
+`op: report` and aggregates every delivery in the chosen window: total deliveries, distinct conditions/devices/event keys, deliveries
 by severity, top devices, top event keys, and the busiest conditions with first/last
 timestamps. The report also includes an **Ingress volume over time** histogram; the
 gateway buckets `history_events` into readable time slices (at most ~90 points) and

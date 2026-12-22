@@ -1797,7 +1797,7 @@ test('Open alerts renders the configured columns, not just the fixed ones', () =
   // it is selected under Data to columns".
   const alertsTable = appSrc.slice(
     appSrc.indexOf("name=\"Open alerts\""),
-    appSrc.indexOf("name=\"Live events\""),
+    appSrc.indexOf("{tab === 'all' ?"),
   );
   assert.match(alertsTable, /eventColumns\.map\(\(f, i\) => \(/,
     'the alert header must render the configured columns');
@@ -2004,13 +2004,23 @@ test('Reporting places the Window selector above the date-time pickers', () => {
   assert.match(panel, /slotProps=\{\{ textField: \{ size: 'small'/);
   assert.match(panel, /slotProps: \{ htmlInput: \{ 'aria-label': 'Report from date and time' \} \}/);
 });
-test('Reporting is a top-level nav option backed by the report op', () => {
-  assert.match(appSrc, /\{item\('reporting', 'Reporting', AssessmentIcon\)\}/);
+test('Reporting is a nav submenu with Report and Live events backed by the report op', () => {
+  assert.match(appSrc, /\['reporting', 'Report', AssessmentIcon\]/);
+  assert.match(appSrc, /\['reporting-live', 'Live events', DynamicFeedIcon\]/);
   assert.match(appSrc, /function ReportingPanel/);
   assert.match(appSrc, /ws\.send\(JSON\.stringify\(frame\)\);/, 'report query is sent on the frame');
   assert.match(appSrc, /op: 'report'/);
   assert.match(appSrc, /\{area === 'reporting' \?/);
+  assert.match(appSrc, /\{area === 'reporting-live' \?/);
   assert.match(appSrc, /onQueryPatch=\{setReportQuery\}/);
+});
+
+test('Live events is a Reporting page, not a Console tab', () => {
+  const tabs = appSrc.slice(appSrc.indexOf('const TABS = ['), appSrc.indexOf('];', appSrc.indexOf('const TABS = [')));
+  assert.doesNotMatch(tabs, /Live events/);
+  assert.match(tabs, /Open alerts/);
+  assert.match(appSrc, /\{area === 'reporting-live' \?/);
+  assert.match(appSrc, /id="reporting-live-panel"/);
 });
 
 test('the browser tab title is Fire Watch without a hyphen', () => {

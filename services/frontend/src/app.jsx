@@ -33,6 +33,7 @@ import {
   ReportProblem as ReportProblemIcon,
   StickyNote2 as StickyNote2Icon,
   Assessment as AssessmentIcon,
+  DynamicFeed as DynamicFeedIcon,
 } from '@mui/icons-material';
 import {
   resolveWsUrl,
@@ -258,9 +259,10 @@ const HIDDEN_COLS_KEY = 'fw:hiddenColumns';
 const NAV_KEY = 'fw:nav';
 // Whether the Configuration submenu in the nav rail is dropped down.
 const CONFIG_NAV_KEY = 'fw:nav:config';
+// Whether the Reporting submenu in the nav rail is dropped down.
+const REPORTING_NAV_KEY = 'fw:nav:reporting';
 const TABS = [
   { id: 'alerts', label: 'Open alerts' },
-  { id: 'events', label: 'Live events' },
   { id: 'all', label: 'All events' },
   { id: 'storm', label: 'Event Storm' },
   // No badge: the count would be the operator's own page size, not a system fact.
@@ -2928,6 +2930,11 @@ function SchemaIcon() {
   );
 }
 
+const REPORTING_NAV_ITEMS = [
+  ['reporting', 'Report', AssessmentIcon],
+  ['reporting-live', 'Live events', DynamicFeedIcon],
+];
+
 const CONFIG_NAV_ITEMS = [
   ['columns', 'Data to columns', ColumnsIcon],
   ['schema', 'Ingest schema', SchemaIcon],
@@ -2950,16 +2957,25 @@ const CONFIG_NAV_ITEMS = [
  * keep their `aria-label` and tooltips, so the rail is still usable — a collapsed nav
  * that becomes a mystery strip is worse than no collapse at all.
  *
- * The configuration pages live under one parent as a submenu, so the rail keeps two
- * top-level entries however many settings are added.
+ * Reporting and Configuration each live under one parent as a submenu, so the rail
+ * keeps three top-level entries however many pages are added.
  */
 function NavRail({ open, onToggle, area, onSelect }) {
-  // A submenu, not a heading: the five configuration pages are one section in the
-  // rail instead of a flat list that grows with every new setting. Closed by
-  // default; opening is persisted like the rail width. Selecting a page keeps it
+  // Two submenus, not flat lists: the reporting views and the configuration pages
+  // are sections in the rail instead of lists that grow with every new page. Closed
+  // by default; opening is persisted like the rail width. Selecting a page keeps it
   // open, since a submenu that shuts itself leaves no sign of where you are.
+  const [reportingOpen, setReportingOpen] = useState(() => readPref(REPORTING_NAV_KEY, '0') === '1');
   const [configOpen, setConfigOpen] = useState(() => readPref(CONFIG_NAV_KEY, '0') === '1');
-  const onConfig = area !== 'board' && area !== 'reporting';
+  const onReporting = REPORTING_NAV_ITEMS.some(([id]) => id === area);
+  const onConfig = CONFIG_NAV_ITEMS.some(([id]) => id === area);
+
+  const toggleReporting = () => {
+    setReportingOpen((prev) => {
+      writePref(REPORTING_NAV_KEY, prev ? '0' : '1');
+      return !prev;
+    });
+  };
 
   const toggleConfig = () => {
     setConfigOpen((prev) => {
@@ -2997,7 +3013,40 @@ function NavRail({ open, onToggle, area, onSelect }) {
       </button>
 
       {item('board', 'Console', BoardIcon)}
-      {item('reporting', 'Reporting', AssessmentIcon)}
+
+      {/* Reporting submenu. The reporting views are pages, not Console tabs:
+          Live events is a diagnostic feed beside the aggregated Report, and the
+          rail keeps one Reporting entry for both. */}
+      <div className={`navsub${reportingOpen ? ' open' : ''}${open ? '' : ' collapsed'}`}>
+        {open ? (
+          <button
+            type="button"
+            className={`navitem navparent${onReporting ? ' on' : ''}`}
+            onClick={toggleReporting}
+            aria-expanded={reportingOpen}
+            aria-controls="nav-reporting-items"
+          >
+            <AssessmentIcon />
+            <span>Reporting</span>
+            <span className="navcaret" aria-hidden="true">{reportingOpen ? '▾' : '▸'}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`navitem icononly navparent${onReporting ? ' on' : ''}`}
+            onClick={toggleReporting}
+            aria-expanded={reportingOpen}
+            aria-controls="nav-reporting-items"
+            aria-label="Reporting"
+          >
+            <AssessmentIcon />
+          </button>
+        )}
+
+        <div id="nav-reporting-items" className={`navsubitems${reportingOpen ? ' open' : ''}`} role="group" aria-label="Reporting">
+          {REPORTING_NAV_ITEMS.map(([id, label, Icon]) => item(id, label, Icon, true))}
+        </div>
+      </div>
 
       {/* Configuration submenu. Collapsed, the parent is just an icon and the
           children stay reachable: hovering or focusing the parent drops the
@@ -4782,7 +4831,6 @@ function App() {
               // "All events" once showed a number with an empty table.
               const count = t.badge === false ? null : tabBadgeCount(t.id, {
                 alerts: sortedAlerts.length,
-                events: shownEvents.length,
                 // Server window total + rows appended since that query. Deriving the
                 // badge from the fetched rows alone made it read 0 after a refresh on
                 // another tab; incrementing it per frame made it outrun the table
@@ -4924,6 +4972,114 @@ function App() {
           />
         </Box>
       ) : null}
+
+      {area === 'reporting-live' ? (
+      <Box id="reporting-live-panel"
+           sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                 p: 2, pt: 1.5 }}>
+        {/* A page now, not a Console tab, so it carries its own heading. The chip
+            stays because "75 of last 500" carries the buffer LIMIT, the difference
+            between "all of it" and "the newest slice". */}
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+          <Typography variant="h2" sx={{ mr: 1 }}>Live events</Typography>
+          <Chip label={`${shownEvents.length} of last ${EVENT_LIMIT}`} size="small" variant="outlined" />
+          {paused ? <Chip label="paused" size="small" color="warning" /> : null}
+          <Box sx={{ flex: 1 }} />
+          <Button
+            variant={paused ? 'contained' : 'outlined'}
+            color={paused ? 'warning' : 'primary'}
+            startIcon={paused ? <PlayArrowIcon /> : <PauseIcon />}
+            onClick={() => setPaused((p) => !p)}
+          >
+            {paused ? 'Resume' : 'Pause'}
+          </Button>
+        </Stack>
+        <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden',
+                   display: 'flex', flexDirection: 'column' }} id="live-events-panel">
+          {shownEvents.length === 0
+            ? <p className="dim">Nothing yet.</p>
+            : (
+              <PaneBoundary name="Live events">
+              <ScrollTable
+                cols={(
+                  <>
+                    {EVENT_COLS.map((c, i) => (
+                      <col key={c} style={{ width: `${eventWidthOf(i)}px` }} />
+                    ))}
+                    {eventColumns.map((f, i) => (
+                      <col key={f.key} style={{ width: `${eventEnrichedWidthOf(i)}px` }} />
+                    ))}
+                    {/* Spacer, same reasoning as the alert table. */}
+                    <col />
+                  </>
+                )}
+                head={(
+                  <>
+                    {EVENT_COLS.map((label, i) => (
+                      <ResizableTh
+                        key={label}
+                        index={i}
+                        width={eventWidthOf(i)}
+                        onBegin={beginEventResize}
+                      >
+                        {label}
+                      </ResizableTh>
+                    ))}
+                    {eventColumns.map((f, i) => (
+                      <ResizableTh
+                        key={f.key}
+                        index={i}
+                        width={eventEnrichedWidthOf(i)}
+                        onBegin={beginEventEnrichedResize}
+                      >
+                        {f.label}
+                      </ResizableTh>
+                    ))}
+                    {/* Spacer header, aligned with the spacer col. */}
+                    <th />
+                  </>
+                )}
+                rows={[...shownEvents].reverse().map((e) => {
+                  // The live tail's state comes from the client's OWN alert map, not
+                  // from the frame: `op: event` carries no alertState (the gateway only
+                  // joins it onto query replies), so relying on the field left every
+                  // tail row reading `unknown` while the board was visibly firing.
+                  //
+                  // The client already knows: `alerts` is the open set, maintained from
+                  // the fold's own frames. Absent means the alert is not open — which is
+                  // `closed`, not `unknown`, because this client has been tracking the
+                  // fold and would hold the row if it were open. `unknown` stays reserved
+                  // for "we have never heard of this alert", i.e. a gap in this client's
+                  // own knowledge rather than a state it can vouch for.
+                  const alertKey = e.key ?? null;
+                  const liveState = e.alertState
+                    ?? (alertKey && alerts.has(alertKey) ? 'open' : null);
+                  return (
+                    <EventRow
+                      // The LIVE TAIL keys on the ARRIVAL, so two deliveries of
+                      // one record are told apart by `brokerTs`. `allEventRowKey`
+                      // is the same composition All events uses — one helper
+                      // rather than three copies, which is how `id` here and `key`
+                      // there drifted apart in the first place.
+                      key={allEventRowKey(e)}
+                      evt={liveState === e.alertState ? e : { ...e, alertState: liveState }}
+                      cols={eventColumns}
+                      // No onContextMenu: the live tail is a DIAGNOSTIC view, not a
+                      // working surface. Every action on it — ack, close, delete,
+                      // journal — belongs to the alert or the stored record, and the
+                      // operator reaches those from Open alerts and All events, where
+                      // the row is the thing being acted on. Three action surfaces for
+                      // one row was three places to keep in step for no gain.
+                    />
+                  );
+                })}
+              />
+              </PaneBoundary>
+            )}
+        </Box>
+      </Box>
+      ) : null}
+
 
       {area === 'journal-config' ? (
         <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
@@ -5080,113 +5236,6 @@ function App() {
             />
             </PaneBoundary>
           )}
-      </Box>
-      ) : null}
-
-      {tab === 'events' ? (
-      <Box role="tabpanel" id="panel-events" aria-labelledby="tab-events"
-           sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
-                 p: 2, pt: 1.5 }}>
-        {/* No heading: the tab above names the pane. The chip stays because
-            "75 of last 500" carries the buffer LIMIT, which the badge does not
-            show — it is the difference between "all of it" and "the newest
-            slice", and that distinction matters when reading a tail. */}
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
-          <Chip label={`${shownEvents.length} of last ${EVENT_LIMIT}`} size="small" variant="outlined" />
-          {paused ? <Chip label="paused" size="small" color="warning" /> : null}
-          <Box sx={{ flex: 1 }} />
-          <Button
-            variant={paused ? 'contained' : 'outlined'}
-            color={paused ? 'warning' : 'primary'}
-            startIcon={paused ? <PlayArrowIcon /> : <PauseIcon />}
-            onClick={() => setPaused((p) => !p)}
-          >
-            {paused ? 'Resume' : 'Pause'}
-          </Button>
-        </Stack>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden',
-                   display: 'flex', flexDirection: 'column' }} id="live-events-panel">
-          {shownEvents.length === 0
-            ? <p className="dim">Nothing yet.</p>
-            : (
-              <PaneBoundary name="Live events">
-              <ScrollTable
-                cols={(
-                  <>
-                    {EVENT_COLS.map((c, i) => (
-                      <col key={c} style={{ width: `${eventWidthOf(i)}px` }} />
-                    ))}
-                    {eventColumns.map((f, i) => (
-                      <col key={f.key} style={{ width: `${eventEnrichedWidthOf(i)}px` }} />
-                    ))}
-                    {/* Spacer, same reasoning as the alert table. */}
-                    <col />
-                  </>
-                )}
-                head={(
-                  <>
-                    {EVENT_COLS.map((label, i) => (
-                      <ResizableTh
-                        key={label}
-                        index={i}
-                        width={eventWidthOf(i)}
-                        onBegin={beginEventResize}
-                      >
-                        {label}
-                      </ResizableTh>
-                    ))}
-                    {eventColumns.map((f, i) => (
-                      <ResizableTh
-                        key={f.key}
-                        index={i}
-                        width={eventEnrichedWidthOf(i)}
-                        onBegin={beginEventEnrichedResize}
-                      >
-                        {f.label}
-                      </ResizableTh>
-                    ))}
-                    {/* Spacer header, aligned with the spacer col. */}
-                    <th />
-                  </>
-                )}
-                rows={[...shownEvents].reverse().map((e) => {
-                  // The live tail's state comes from the client's OWN alert map, not
-                  // from the frame: `op: event` carries no alertState (the gateway only
-                  // joins it onto query replies), so relying on the field left every
-                  // tail row reading `unknown` while the board was visibly firing.
-                  //
-                  // The client already knows: `alerts` is the open set, maintained from
-                  // the fold's own frames. Absent means the alert is not open — which is
-                  // `closed`, not `unknown`, because this client has been tracking the
-                  // fold and would hold the row if it were open. `unknown` stays reserved
-                  // for "we have never heard of this alert", i.e. a gap in this client's
-                  // own knowledge rather than a state it can vouch for.
-                  const alertKey = e.key ?? null;
-                  const liveState = e.alertState
-                    ?? (alertKey && alerts.has(alertKey) ? 'open' : null);
-                  return (
-                    <EventRow
-                      // The LIVE TAIL keys on the ARRIVAL, so two deliveries of
-                      // one record are told apart by `brokerTs`. `allEventRowKey`
-                      // is the same composition All events uses — one helper
-                      // rather than three copies, which is how `id` here and `key`
-                      // there drifted apart in the first place.
-                      key={allEventRowKey(e)}
-                      evt={liveState === e.alertState ? e : { ...e, alertState: liveState }}
-                      cols={eventColumns}
-                      // No onContextMenu: the live tail is a DIAGNOSTIC view, not a
-                      // working surface. Every action on it — ack, close, delete,
-                      // journal — belongs to the alert or the stored record, and the
-                      // operator reaches those from Open alerts and All events, where
-                      // the row is the thing being acted on. Three action surfaces for
-                      // one row was three places to keep in step for no gain.
-                    />
-                  );
-                })}
-              />
-              </PaneBoundary>
-            )}
-        </Box>
       </Box>
       ) : null}
 

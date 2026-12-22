@@ -46,7 +46,7 @@ This repo sets up an event server.
 - [History](docs/history.md) — the per-delivery audit trail: `hist:` + `idx:history`, 3-day retention, why it is written before the fold, `op: history`, the History tab
 - [Workers](docs/workers.md) — consumer group, write then XACK+XDEL, retry, XAUTOCLAIM, DLQ stream, idempotency
 - [WebSocket Server](docs/websocket-server.md) — stateless gateway, subscription protocol, windowed event queries, HPA
-- [Frontend](docs/frontend.md) — static React + MUI app, two Routes, five board tabs (Open alerts, Live events, All events, Event Storm, History), CSP
+- [Frontend](docs/frontend.md) — static React + MUI app, two Routes, four board tabs (Open alerts, All events, Event Storm, History), Reporting submenu (Report, Live events), CSP
 - [Networking](docs/networking.md) — Services, Routes, ports, why NetworkPolicies are omitted
 - [HTTP Ingress](docs/http-ingress.md) — external nginx → Valkey stream, the 202 contract, `XADD` + `WAIT`, per-(device, eventKey) storm shedding
 - [Monitoring](docs/monitoring.md) — the alert set, the two exporters (Sentinel and master), and the metric names that were wrong before

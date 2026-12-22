@@ -272,7 +272,7 @@ then the human-readable summary, then the configured enriched columns. Keeping t
 tables in the same order means an operator's eye lands in the same place after
 switching views.
 
-| Open alerts | Live events | All events |
+| Open alerts | Live events (Reporting) | All events |
 |---|---|---|
 | Severity | Severity | Severity |
 | First occurrence | State | State |
@@ -664,21 +664,20 @@ loop. The panel waits for the next state change or a reload.
 This was verified by forcing a render throw in the alert table and confirming the
 header, the other pane and the socket all stayed functional.
 
-### 5.5 Five tabs: Open alerts, Live events, All events, Event Storm, History
+### 5.5 Four tabs: Open alerts, All events, Event Storm, History
 
 The drawer is gone. It was a primary view with an accessory bolted underneath: it
 could only be expanded or invisible, it competed with the alert table for vertical
 space, and at `max-height:38vh` it either hid during an incident or ate a third of
 the screen.
 
-Five peer tabs replace it, because "what is firing", "what did we receive",
-"what happened in this window", "which device/key is storming" and "what did we
-receive per delivery" are parallel questions rather than a hierarchy:
+Four peer tabs replace it, because "what is firing", "what happened in this
+window", "which device/key is storming" and "what did we receive per delivery" are
+parallel questions rather than a hierarchy:
 
 | Tab | Answers | Source |
 |---|---|---|
 | **Open alerts** | what is firing right now | `op: snapshot` on connect + `op: alert` live |
-| **Live events** | what did we actually receive, and when | `op: event` frames, arrival order |
 | **All events** | what happened in the last N, searchable | `op: allEvents`, a windowed query |
 | **Event Storm** | which `(device, eventKey)` breached ingress storm limits | `op: stormEvents` → `storm:rec:*`, badge pushed by `op: stormSummary` |
 | **History** | every individual delivery | `op: history`, a windowed query over `idx:history` ([history.md](history.md)) |
@@ -696,13 +695,19 @@ The server side stayed: `idx:event:closed` is still maintained by the fold and
 bounded read rather than a SCAN (`docs/websocket-server.md` §3.5).
 
 A **left navigation rail** sits beside all of this, holding **Console** (the tabs
-above), a top-level **Reporting** entry (aggregated report over the PostgreSQL history
-database, with the same preset/custom date picker as the History tab) and a **Configuration** submenu with the seven configuration pages: **Data to columns**, **Ingest schema**,
+above), a **Reporting** submenu with **Report** (aggregated report over the PostgreSQL
+history database, with the same preset/custom date picker as the History tab) and
+**Live events** (the raw arrival feed, §5.6) and a **Configuration** submenu with the seven configuration pages: **Data to columns**, **Ingest schema**,
 **Severity colours**, **Event retention**, **History retention**, **Journal** and **Event Storm**. The submenu is collapsed by default; on the expanded rail it drops down inline under its parent, and on a collapsed rail it opens as a fly-out beside the icon. The rail is collapsible and the choice is remembered;
 collapsed it keeps its icons and `aria-label`s so it stays usable rather than
 becoming a mystery strip. Configuration pages are NOT tabs: they are a different
 kind of screen, and putting "Data to columns" beside "Open alerts" would imply it is
 another way of looking at events ([configuration.md](configuration.md)).
+
+Live events was previously a Console tab; it moved under Reporting so the diagnostic
+tail sits beside the other reporting view rather than in the working board's tab
+strip. Clicking any Console tab returns to the board from a Reporting or
+Configuration page.
 
 The events tables render their enrichment columns from the **global**
 `data-to-columns` configuration plus the operator's local hidden list rather than a
@@ -844,10 +849,9 @@ side by side, one of them stale, is worse than one.
 
 This applies to the data panes. **Open alerts** lost its whole header row, because
 after the heading and chip were removed there was nothing left in it — an empty 40px
-band of vertical space above the data. **Live events** kept its row for the
-`N of last 500` chip, which is NOT redundant with the badge: it carries the buffer
-LIMIT, the difference between "all of it" and "the newest slice", which matters when
-reading a tail. **All events** keeps a row for its own controls, and **Event Storm** has a description plus a `Refresh` button; **History** has its own window / custom date-time range / severity / page-size / refresh row.
+band of vertical space above the data. **Live events** (a Reporting page, not a tab) carries a
+heading and the `N of last 500` chip, which carries the buffer LIMIT, the difference
+between "all of it" and "the newest slice", which matters when reading a tail. **All events** keeps a row for its own controls, and **Event Storm** has a description plus a `Refresh` button; **History** has its own window / custom date-time range / severity / page-size / refresh row.
 
 **The refresh button belongs next to the control it re-runs**, not pushed to the far
 right. On All events that is the window picker and the severity filter: the button
@@ -948,7 +952,7 @@ The selected tab is persisted (`localStorage['fw:tab']`) so a reload lands where
 operator left off, and an unknown stored value falls back to `alerts` rather than
 rendering an empty page.
 
-### 5.6 Live events tab
+### 5.6 Live events page (Reporting → Live events)
 
 **What it is for.** It is the raw ARRIVAL feed — one row per delivery, in arrival
 order — and it is a diagnostic view, not the working surface. The alert table
@@ -1010,9 +1014,9 @@ backfill instead: `subscribe` replays the events in the window since `since`
 time range, and the newest row is a real arrival rather than whatever the fold
 happened to leave as `lastId`.
 
-**The Live events tab is read-only for row actions.** It has selection disabled and
+**The Live events page is read-only for row actions.** It has selection disabled and
 no right-click menu — every action on a row belongs to the alert or stored record
-and lives on Open alerts / All events (§5.8.1, §5.9). It renders the `N of last 500`
+and lives on Open alerts / All events (§5.8.1, §5.9). It renders its own heading, the `N of last 500`
 chip and a Pause/Resume button (§5.8); no Count column.
 
 ### 5.7 The Closed tab, and why it was removed
@@ -1024,7 +1028,7 @@ stored event with `severity: CLOSE`, All events carries the fold-joined **State*
 column, and its severity filter narrows to exactly those rows — so the second tab
 was another view of one source of truth, with a second set of filter rules, badge
 semantics and staleness states to keep correct. Its slot in the tab bar is now
-taken by **Event Storm** and **History** (five tabs in total).
+taken by **Event Storm** and **History** (four tabs in total).
 
 What that tab needed, and where each need now lives:
 
@@ -1090,7 +1094,7 @@ The two selections are **independent**. Selecting alerts and selecting events ar
 different intents, and a single set spanning two id spaces would make every consumer
 filter a mixed collection.
 
-**The Live events tab has neither.** No selection, no right-click, no row actions. It
+**The Live events page has neither.** No selection, no right-click, no row actions. It
 is a diagnostic tail — rows scroll past at stream rate, so a menu opened on one would
 usually describe a record that is no longer under the pointer. Every action a live row
 could offer is an action on the ALERT or on the stored RECORD, and both are one click
@@ -1202,10 +1206,11 @@ loaded it.
 
 ## 7. Probes
 
-| Probe | Path |
-|---|---|
-| readiness | `GET /healthz` — static 200 |
-| liveness | `GET /healthz` |
+| Probe | Path | Notes |
+|---|---|---|
+| startup | `GET /healthz` | 12 × 5 s — bounds the liveness delay while nginx binds |
+| readiness | `GET /healthz` — static 200 | |
+| liveness | `GET /healthz` | 30 s, after a 10 s delay |
 
 The probes are intentionally trivial: the frontend has no dependencies, and a dependency-aware probe would restart pods during a gateway outage, which is exactly when the UI must stay up to show the reconnect state.
 

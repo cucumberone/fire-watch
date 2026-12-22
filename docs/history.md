@@ -173,7 +173,7 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 
 ## 5. The tab
 
-`History` is the fifth tab (after Open alerts, Live events, All events and Event Storm), read-only, newest first.
+`History` is the fourth tab (after Open alerts, All events and Event Storm), read-only, newest first. Live events is a Reporting page, not a Console tab.
 
 | Column | Note |
 |---|---|

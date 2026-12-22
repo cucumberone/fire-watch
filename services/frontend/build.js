@@ -21,6 +21,7 @@ const html = `<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Fire-Watch</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
@@ -28,6 +29,27 @@ const html = `<!DOCTYPE html>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
+`;
+
+/* The header flame mark, as a favicon. Kept in the build so the browser tab and
+   the AppBar always show the same icon; no PNG/ICO conversion is needed because
+   every current browser supports SVG favicons. */
+const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <defs>
+    <linearGradient id="fwFlameGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff08a"/>
+      <stop offset=".45" stop-color="#ff8a1f"/>
+      <stop offset="1" stop-color="#d62216"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#fwFlameGrad)" d="M12.2 1.4c1.6 2.5 1.7 4.5.5 6.4 1.2-.5 2-1.5 2.5-2.7 1.9 2.2 3.3 4.7 3.4 7.9.1 4.4-2.7 7.6-6.6 7.6s-6.6-2.9-6.6-7.4c0-2.8 1.3-4.8 3.1-6.8.5 1.2 1.1 2.1 1.9 2.9C9.8 7.4 10.2 4.2 12.2 1.4z"/>
+  <path fill="#ff6a1a" opacity=".95" d="M6.3 9.7c-1.3 1.5-2 3-2 4.9 0 2.6 1.4 4.4 3.4 5.2-2.9-.2-5.1-2.5-5.1-5.7 0-1.6.6-3 1.7-4.2.6.5 1.3.7 2 .8z"/>
+  <path fill="#ff6a1a" opacity=".95" d="M17.8 9.6c1.4 1.5 2.1 3 2.1 4.9 0 2.6-1.4 4.4-3.4 5.2 2.9-.2 5.1-2.5 5.1-5.7 0-1.6-.6-3-1.7-4.2-.6.5-1.3.7-2 .8z"/>
+  <path fill="#fff8cc" d="M12.1 11.4c1 1.6 1.6 2.7 1.6 3.9 0 1.7-.8 2.7-1.6 2.7-.9 0-1.6-1-1.6-2.7 0-1.2.6-2.3 1.6-3.9z"/>
+  <circle cx="5.2" cy="5.5" r=".9" fill="#ffb02e" opacity=".9"/>
+  <circle cx="18.8" cy="4.6" r=".7" fill="#ff8a1f" opacity=".85"/>
+  <circle cx="16.9" cy="2.3" r=".55" fill="#ffd452" opacity=".8"/>
+</svg>
 `;
 
 const css = `
@@ -676,6 +698,7 @@ async function main() {
   const cssText = css.trim() + '\n';
   const cssHash = createHash('sha256').update(cssText).digest('hex').slice(0, 12);
   await writeFile(`dist/app.${cssHash}.css`, cssText);
+  await writeFile('dist/favicon.svg', favicon);
   await writeFile(
     'dist/index.html',
     html

@@ -123,7 +123,8 @@ built bundle and stylesheet are fingerprinted as `app.<12-hex>.js` and
 `app.<12-hex>.css` and only those hashed names get `immutable, max-age=31536000`;
 `app.css` was previously unhashed and could be served stale forever. The build
 (`build.js`) rewrites both `index.html` references, and the frontend workflow
-asserts a `dist/app.*.css` exists before building the image.
+asserts a `dist/app.*.css` exists before building the image. The same build emits
+`dist/favicon.svg` — the header flame mark — and links it from `index.html`.
 
 ## 4. WebSocket client requirements
 

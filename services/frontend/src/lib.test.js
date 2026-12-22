@@ -2013,6 +2013,14 @@ test('Reporting is a top-level nav option backed by the report op', () => {
   assert.match(appSrc, /onQueryPatch=\{setReportQuery\}/);
 });
 
+test('the flame mark is also the favicon', () => {
+  const buildSrc = readFileSync(new URL('../build.js', import.meta.url), 'utf8');
+  assert.match(buildSrc, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg" \/>/);
+  assert.match(buildSrc, /await writeFile\('dist\/favicon\.svg', favicon\)/);
+  assert.match(buildSrc, /const favicon = `<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 24 24">/);
+  assert.match(buildSrc, /linearGradient id="fwFlameGrad"/);
+});
+
 test('the header shows the flame mark next to Fire Watch', () => {
   assert.match(appSrc, /function FireWatchLogo\(\)/);
   assert.match(appSrc, /<FireWatchLogo \/>/);

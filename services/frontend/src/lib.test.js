@@ -70,6 +70,8 @@ import {
   toDateTimeLocalValue,
   fromDateTimeLocalValue,
   isValidHistoryRange,
+  formatDuration,
+  sharePercent,
   cleanHexColor,
   contrastText,
   blendHex,
@@ -1966,6 +1968,25 @@ test('blendHex mixes toward the base', () => {
   assert.equal(blendHex('#ff0000', '#ffffff', 0), '#ffffff');
   assert.equal(blendHex('#ff0000', '#ffffff', 1), '#ff0000');
   assert.equal(blendHex('#000000', '#ffffff', 0.5), '#808080');
+});
+
+test('report helpers format durations and shares safely', () => {
+  assert.equal(formatDuration(45 * 1000), '45s');
+  assert.equal(formatDuration(90 * 1000), '1m');
+  assert.equal(formatDuration(2 * 3600 * 1000), '2h 0m');
+  assert.equal(formatDuration(2 * 24 * 3600 * 1000), '2d 0h');
+  assert.equal(formatDuration(-1), '');
+  assert.equal(sharePercent(1, 4), 25);
+  assert.equal(sharePercent(2, 0), 0);
+});
+
+test('Reporting is a top-level nav option backed by the report op', () => {
+  assert.match(appSrc, /\{item\('reporting', 'Reporting', AssessmentIcon\)\}/);
+  assert.match(appSrc, /function ReportingPanel/);
+  assert.match(appSrc, /ws\.send\(JSON\.stringify\(frame\)\);/, 'report query is sent on the frame');
+  assert.match(appSrc, /op: 'report'/);
+  assert.match(appSrc, /\{area === 'reporting' \?/);
+  assert.match(appSrc, /onQueryPatch=\{setReportQuery\}/);
 });
 
 test('History window offers last 6 hours and last 7 days', () => {

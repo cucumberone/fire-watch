@@ -1440,3 +1440,23 @@ export function fromDateTimeLocalValue(value) {
 export function isValidHistoryRange(sinceMs, untilMs) {
   return Number.isFinite(sinceMs) && Number.isFinite(untilMs) && sinceMs <= untilMs;
 }
+
+/** A duration in milliseconds, for the Report summary. */
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** Percentage of `part` in `total`, 0–100, safe for total 0. */
+export function sharePercent(part, total) {
+  const n = Number(part) || 0;
+  const d = Number(total) || 0;
+  if (d <= 0) return 0;
+  return Math.round((n / d) * 1000) / 10;
+}

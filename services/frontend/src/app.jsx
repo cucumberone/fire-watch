@@ -28,6 +28,7 @@ import {
   Settings as SettingsIcon,
   ReportProblem as ReportProblemIcon,
   StickyNote2 as StickyNote2Icon,
+  Assessment as AssessmentIcon,
 } from '@mui/icons-material';
 import {
   resolveWsUrl,
@@ -88,6 +89,8 @@ import {
   toDateTimeLocalValue,
   fromDateTimeLocalValue,
   isValidHistoryRange,
+  formatDuration,
+  sharePercent,
 } from './lib.js';
 
 const EVENT_LIMIT = 500;
@@ -865,6 +868,11 @@ function useSocket(config) {
   const [stormCount, setStormCount] = useState(null);
   const [stormLatest, setStormLatest] = useState(0);
 
+  const [report, setReport] = useState({
+    report: null, loading: false, error: null,
+    range: '24h', customRange: false, sinceMs: null, untilMs: null, loadedAt: null,
+  });
+
   const [history, setHistory] = useState({
     events: [], loading: false, error: null, truncated: false,
     range: '24h', customRange: false, sinceMs: null, untilMs: null, loadedAt: null,
@@ -1235,6 +1243,20 @@ function useSocket(config) {
       });
       return;
     }
+    if (frame.op === 'report') {
+      setReport((prev) => ({
+        ...prev,
+        report: frame.report || null,
+        loading: false,
+        error: null,
+        range: frame.range || prev.range,
+        customRange: Boolean(frame.customRange),
+        sinceMs: Number.isFinite(frame.sinceMs) ? frame.sinceMs : prev.sinceMs,
+        untilMs: Number.isFinite(frame.untilMs) ? frame.untilMs : prev.untilMs,
+        loadedAt: Date.now(),
+      }));
+      return;
+    }
     if (frame.op === 'history') {
       // The answer to `op: history` — one row per DELIVERY.
       //
@@ -1497,6 +1519,12 @@ function useSocket(config) {
       if (frame.code === 'all_events_failed') {
         setAllEvents((prev) => ({
           ...prev, loading: false, error: frame.message || 'could not read events',
+        }));
+        return;
+      }
+      if (frame.code === 'report_failed') {
+        setReport((prev) => ({
+          ...prev, loading: false, error: frame.message || 'could not build the report',
         }));
         return;
       }
@@ -1801,6 +1829,10 @@ function useSocket(config) {
     setHistory((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const setReportQuery = useCallback((patch) => {
+    setReport((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   /**
    * Change the All events window WITHOUT fetching.
    *
@@ -2046,10 +2078,44 @@ function useSocket(config) {
     ws.send(JSON.stringify(frame));
   }, []);
 
+  /**
+   * Ask for an aggregated report over the same history database.
+   *
+   * Uses the same preset/custom range contract as `op: history`; the aggregate is
+   * computed server-side from the whole window.
+   */
+  const loadReport = useCallback((range, { sinceMs = null, untilMs = null } = {}) => {
+    const ws = wsRef.current;
+    const nextRange = range || '24h';
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setNotice('not connected — report not requested');
+      return;
+    }
+    const custom = Number.isFinite(sinceMs) && Number.isFinite(untilMs);
+    setReport((prev) => ({
+      ...prev,
+      range: custom ? 'custom' : nextRange,
+      customRange: custom,
+      sinceMs: custom ? sinceMs : null,
+      untilMs: custom ? untilMs : null,
+      loading: true,
+      error: null,
+    }));
+    const frame = { op: 'report' };
+    if (custom) {
+      frame.sinceMs = sinceMs;
+      frame.untilMs = untilMs;
+    } else {
+      frame.range = nextRange;
+    }
+    ws.send(JSON.stringify(frame));
+  }, []);
+
   return {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
+    loadReport, setReportQuery, report,
     storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
@@ -2868,7 +2934,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
   // default; opening is persisted like the rail width. Selecting a page keeps it
   // open, since a submenu that shuts itself leaves no sign of where you are.
   const [configOpen, setConfigOpen] = useState(() => readPref(CONFIG_NAV_KEY, '0') === '1');
-  const onConfig = area !== 'board';
+  const onConfig = area !== 'board' && area !== 'reporting';
 
   const toggleConfig = () => {
     setConfigOpen((prev) => {
@@ -2906,6 +2972,7 @@ function NavRail({ open, onToggle, area, onSelect }) {
       </button>
 
       {item('board', 'Console', BoardIcon)}
+      {item('reporting', 'Reporting', AssessmentIcon)}
 
       {/* Configuration submenu. Collapsed, the parent is just an icon and the
           children stay reachable: hovering or focusing the parent drops the
@@ -3511,6 +3578,242 @@ function JournalConfigPanel({ maxEntries, onSave, operatorName }) {
   );
 }
 
+/**
+ * Configuration → Reporting.
+ *
+ * Aggregated view over the PostgreSQL history database for the same date range
+ * contract as the History tab. The report is computed server-side from every
+ * delivery in the window, not from a fetched History page, so the totals and
+ * per-source/per-condition breakdowns describe the whole window.
+ */
+function ReportingPanel({
+  report, range, customRange, sinceMs, untilMs, onLoad, onQueryPatch,
+  loading, error, loadedAt,
+}) {
+  const [customOpen, setCustomOpen] = useState(false);
+  const now = Date.now();
+  const [sinceValue, setSinceValue] = useState(() => toDateTimeLocalValue(now - 24 * 60 * 60 * 1000));
+  const [untilValue, setUntilValue] = useState(() => toDateTimeLocalValue(now));
+  useEffect(() => {
+    if (!customOpen) return;
+    if (Number.isFinite(sinceMs)) setSinceValue(toDateTimeLocalValue(sinceMs));
+    if (Number.isFinite(untilMs)) setUntilValue(toDateTimeLocalValue(untilMs));
+  }, [customOpen]);
+  const sinceMsDraft = fromDateTimeLocalValue(sinceValue);
+  const untilMsDraft = fromDateTimeLocalValue(untilValue);
+  const customValid = isValidHistoryRange(sinceMsDraft, untilMsDraft);
+
+  const rows = (report && Array.isArray(report.bySeverity)) ? report.bySeverity : [];
+  const devices = (report && Array.isArray(report.byDevice)) ? report.byDevice : [];
+  const eventKeys = (report && Array.isArray(report.byEventKey)) ? report.byEventKey : [];
+  const conditions = (report && Array.isArray(report.topConditions)) ? report.topConditions : [];
+  const total = Number(report?.total) || 0;
+  const spanMs = report && Number.isFinite(report.firstTs) && Number.isFinite(report.lastTs)
+    ? report.lastTs - report.firstTs
+    : null;
+
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Stack direction="row" spacing={1}
+             sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
+        <Typography variant="h2">Reporting</Typography>
+        <Box sx={{ flex: 1 }} />
+        <FormControl sx={{ width: 170, flex: '0 0 auto' }}>
+          <InputLabel id="report-range-label">Window</InputLabel>
+          <Select
+            labelId="report-range-label"
+            label="Window"
+            value={customRange ? 'custom' : range}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === 'custom') {
+                setCustomOpen(true);
+                return;
+              }
+              setCustomOpen(false);
+              onQueryPatch({ range: value, customRange: false, sinceMs: null, untilMs: null });
+            }}
+          >
+            {HISTORY_RANGES.map((r) => (
+              <MenuItem key={r.id} value={r.id}>{r.label}</MenuItem>
+            ))}
+            <MenuItem value="custom">custom range…</MenuItem>
+          </Select>
+        </FormControl>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={loading ? <CircularProgress size={14} /> : <RefreshIcon />}
+          onClick={() => onLoad(range, customRange ? { sinceMs, untilMs } : {})}
+          disabled={loading}
+        >
+          Refresh
+        </Button>
+      </Stack>
+
+      {!customOpen && customRange && Number.isFinite(sinceMs) && Number.isFinite(untilMs) ? (
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+          <Typography variant="body2" color="text.secondary">
+            Custom range: {formatShortDateTime(sinceMs)} → {formatShortDateTime(untilMs)}
+          </Typography>
+          <Button size="small" variant="text" onClick={() => setCustomOpen(true)}>Edit</Button>
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => {
+              setCustomOpen(false);
+              onQueryPatch({ range: '24h', customRange: false, sinceMs: null, untilMs: null });
+            }}
+          >
+            Clear
+          </Button>
+        </Stack>
+      ) : null}
+
+      {customOpen ? (
+        <Stack direction="row" spacing={1}
+               sx={{ alignItems: 'center', mb: 1, flexWrap: 'wrap', useFlexGap: true }}>
+          <TextField
+            type="datetime-local"
+            label="From"
+            value={sinceValue}
+            onChange={(e) => setSinceValue(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true },
+                         htmlInput: { 'aria-label': 'Report from date and time' } }}
+            sx={{ width: 220 }}
+          />
+          <TextField
+            type="datetime-local"
+            label="To"
+            value={untilValue}
+            onChange={(e) => setUntilValue(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true },
+                         htmlInput: { 'aria-label': 'Report to date and time' } }}
+            sx={{ width: 220 }}
+          />
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={!customValid}
+            onClick={() => {
+              onQueryPatch({ customRange: true, sinceMs: sinceMsDraft, untilMs: untilMsDraft });
+              setCustomOpen(false);
+            }}
+          >
+            Apply range
+          </Button>
+          <Button variant="text" size="small" onClick={() => setCustomOpen(false)}>Hide</Button>
+          {!customValid ? (
+            <Typography variant="body2" color="error">From must be earlier than or equal to To.</Typography>
+          ) : null}
+        </Stack>
+      ) : null}
+
+      {error ? (
+        <MuiAlert severity="error">Report failed: {error}</MuiAlert>
+      ) : loading && !report ? (
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', p: 2 }}>
+          <CircularProgress size={16} />
+          <Typography variant="body2" color="text.secondary">Building report…</Typography>
+        </Stack>
+      ) : !report || total === 0 ? (
+        <Typography variant="body2" color="text.secondary">
+          {loadedAt ? 'No deliveries in this window.' : 'Choose a window to build a report.'}
+        </Typography>
+      ) : (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                     gap: 1.5, mb: 2, maxWidth: 900 }}>
+            {[
+              ['Deliveries', total],
+              ['Conditions', report.conditions],
+              ['Devices', report.devices],
+              ['Event keys', report.eventKeys],
+            ].map(([label, value]) => (
+              <Paper variant="outlined" sx={{ p: 1.5 }} key={label}>
+                <Typography variant="caption" color="text.secondary">{label}</Typography>
+                <Typography variant="h3">{value ?? '—'}</Typography>
+              </Paper>
+            ))}
+            {spanMs !== null ? (
+              <Paper variant="outlined" sx={{ p: 1.5 }}>
+                <Typography variant="caption" color="text.secondary">Window span</Typography>
+                <Typography variant="body2">{formatDuration(spanMs)}</Typography>
+              </Paper>
+            ) : null}
+          </Box>
+
+          <Typography variant="h3" sx={{ mb: 0.75 }}>By severity</Typography>
+          <table className="cfgtbl" style={{ marginBottom: '1.5rem' }}>
+            <thead>
+              <tr><th>Severity</th><th className="num">Deliveries</th><th className="num">Share</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={`${r.severity}|${r.displaySeverity}|${i}`}>
+                  <td><Badge severity={r.severity} label={r.displaySeverity || r.severity} /></td>
+                  <td className="num">{r.count}</td>
+                  <td className="num">{sharePercent(r.count, total)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <Typography variant="h3" sx={{ mb: 0.75 }}>Top devices</Typography>
+          <table className="cfgtbl" style={{ marginBottom: '1.5rem' }}>
+            <thead><tr><th>Device</th><th className="num">Deliveries</th><th className="num">Share</th></tr></thead>
+            <tbody>
+              {devices.map((r, i) => (
+                <tr key={`${r.source}|${i}`}>
+                  <td className="mono">{r.source || '—'}</td>
+                  <td className="num">{r.count}</td>
+                  <td className="num">{sharePercent(r.count, total)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <Typography variant="h3" sx={{ mb: 0.75 }}>Top event keys</Typography>
+          <table className="cfgtbl" style={{ marginBottom: '1.5rem' }}>
+            <thead><tr><th>Event key</th><th className="num">Deliveries</th><th className="num">Share</th></tr></thead>
+            <tbody>
+              {eventKeys.map((r, i) => (
+                <tr key={`${r.type}|${i}`}>
+                  <td className="mono">{r.type || '—'}</td>
+                  <td className="num">{r.count}</td>
+                  <td className="num">{sharePercent(r.count, total)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <Typography variant="h3" sx={{ mb: 0.75 }}>Top conditions</Typography>
+          <table className="cfgtbl">
+            <thead>
+              <tr>
+                <th>Condition</th><th>Device</th><th>Event key</th>
+                <th className="num">Deliveries</th><th>First</th><th>Last</th>
+              </tr>
+            </thead>
+            <tbody>
+              {conditions.map((r, i) => (
+                <tr key={`${r.key}|${i}`}>
+                  <td className="clipped" title={r.summary || r.key}>{r.summary || r.key}</td>
+                  <td className="mono">{r.source || '—'}</td>
+                  <td className="mono">{r.type || '—'}</td>
+                  <td className="num">{r.count}</td>
+                  <td className="mono">{Number.isFinite(r.firstTs) ? formatShortDateTime(r.firstTs) : '—'}</td>
+                  <td className="mono">{Number.isFinite(r.lastTs) ? formatShortDateTime(r.lastTs) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 /** The payload of the colour form: `{SEVERITY: {color}}` for every row, cleaned. */
 function pickColors(map) {
   const out = {};
@@ -3808,6 +4111,7 @@ function App() {
     status, events, alerts, acks, notice, bulk, deleteEvents,
     loadAllEvents, allEvents, setAllEventsRange,
     loadHistory, setHistoryQuery, history,
+    loadReport, setReportQuery, report,
     storm, stormCount, stormLatest, loadStormEvents, dismissStormEvents,
     columns, loadColumns, saveColumns,
     severityColors, saveSeverityColors,
@@ -3998,6 +4302,7 @@ function App() {
   const historySinceMs = fromDateTimeLocalValue(historySince);
   const historyUntilMs = fromDateTimeLocalValue(historyUntil);
   const historyCustomValid = isValidHistoryRange(historySinceMs, historyUntilMs);
+
   const historyRows = useMemo(
     () => filterEvents(history.events, historyFilter, historySeverity),
     [history.events, historyFilter, historySeverity],
@@ -4088,6 +4393,21 @@ function App() {
       ...(history.customRange ? { sinceMs: history.sinceMs, untilMs: history.untilMs } : {}),
     });
   }, [tab, tabNonce, status, history.range, history.customRange, history.sinceMs, history.untilMs, history.limit, loadHistory]);
+
+  const reportReqRef = useRef(null);
+  useEffect(() => {
+    if (area !== 'reporting') {
+      reportReqRef.current = null;
+      return;
+    }
+    if (status !== 'connected') return;
+    const sig = `${status}|${report.customRange ? `${report.sinceMs}|${report.untilMs}` : report.range}`;
+    if (reportReqRef.current === sig) return;
+    reportReqRef.current = sig;
+    loadReport(report.range, report.customRange
+      ? { sinceMs: report.sinceMs, untilMs: report.untilMs }
+      : {});
+  }, [area, status, report.range, report.customRange, report.sinceMs, report.untilMs, loadReport]);
 
   // Snapshot on the transition into pause, so the frozen list is exactly what
   // was on screen at that moment and does not creep forward.
@@ -4424,6 +4744,24 @@ function App() {
               operatorName={operatorName}
             />
           </Box>
+        </Box>
+      ) : null}
+
+      {area === 'reporting' ? (
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                   p: 2, pt: 1.5 }}>
+          <ReportingPanel
+            report={report.report}
+            range={report.range}
+            customRange={report.customRange}
+            sinceMs={report.sinceMs}
+            untilMs={report.untilMs}
+            onLoad={loadReport}
+            onQueryPatch={setReportQuery}
+            loading={report.loading}
+            error={report.error}
+            loadedAt={report.loadedAt}
+          />
         </Box>
       ) : null}
 

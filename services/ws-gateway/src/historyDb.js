@@ -95,6 +95,98 @@ export class HistoryDb {
     return { rows: res.rows.map(mapRow), total };
   }
 
+  /**
+   * Aggregated report over the same deliveries `readHistory` returns.
+   *
+   * One query per aggregate rather than one large grouped result, because the
+   * report has different top-N bounds for devices, event keys and conditions.
+   */
+  async readReport({ sinceMs = 0, untilMs = Date.now(), limit = 50 } = {}) {
+    await this.ensureSchema();
+    const where = 'broker_ts >= $1 AND broker_ts <= $2';
+    const params = [Math.max(0, sinceMs), untilMs];
+
+    const [totalsRes, severityRes, deviceRes, eventKeyRes, conditionRes] = await Promise.all([
+      this.pool.query(
+        `SELECT count(*)::int AS total,
+                count(DISTINCT key)::int AS conditions,
+                count(DISTINCT source)::int AS devices,
+                count(DISTINCT type)::int AS event_keys,
+                min(broker_ts)::bigint AS first_ts,
+                max(broker_ts)::bigint AS last_ts
+           FROM history_events WHERE ${where}`,
+        params,
+      ),
+      this.pool.query(
+        `SELECT severity, display_severity, count(*)::int AS count
+           FROM history_events WHERE ${where}
+          GROUP BY severity, display_severity
+          ORDER BY count DESC, severity ASC`,
+        params,
+      ),
+      this.pool.query(
+        `SELECT source, count(*)::int AS count
+           FROM history_events WHERE ${where}
+          GROUP BY source
+          ORDER BY count DESC, source ASC
+          LIMIT $3`,
+        [...params, Math.max(1, limit)],
+      ),
+      this.pool.query(
+        `SELECT type, count(*)::int AS count
+           FROM history_events WHERE ${where}
+          GROUP BY type
+          ORDER BY count DESC, type ASC
+          LIMIT $3`,
+        [...params, Math.max(1, limit)],
+      ),
+      this.pool.query(
+        `SELECT key, min(source) AS source, min(type) AS type, min(summary) AS summary,
+                count(*)::int AS count,
+                min(broker_ts)::bigint AS first_ts,
+                max(broker_ts)::bigint AS last_ts
+           FROM history_events WHERE ${where}
+          GROUP BY key
+          ORDER BY count DESC, max(broker_ts) DESC
+          LIMIT $3`,
+        [...params, Math.max(1, limit)],
+      ),
+    ]);
+
+    const totals = totalsRes.rows[0] || {};
+    const num = (v) => (v == null ? null : Number(v));
+    return {
+      total: Number(totals.total || 0),
+      conditions: Number(totals.conditions || 0),
+      devices: Number(totals.devices || 0),
+      eventKeys: Number(totals.event_keys || 0),
+      firstTs: num(totals.first_ts),
+      lastTs: num(totals.last_ts),
+      bySeverity: severityRes.rows.map((r) => ({
+        severity: r.severity,
+        displaySeverity: r.display_severity || r.severity,
+        count: Number(r.count || 0),
+      })),
+      byDevice: deviceRes.rows.map((r) => ({
+        source: r.source || '',
+        count: Number(r.count || 0),
+      })),
+      byEventKey: eventKeyRes.rows.map((r) => ({
+        type: r.type || '',
+        count: Number(r.count || 0),
+      })),
+      topConditions: conditionRes.rows.map((r) => ({
+        key: r.key,
+        source: r.source || '',
+        type: r.type || '',
+        summary: r.summary || '',
+        count: Number(r.count || 0),
+        firstTs: num(r.first_ts),
+        lastTs: num(r.last_ts),
+      })),
+    };
+  }
+
   async insertRows(rows) {
     if (!rows || rows.length === 0) return 0;
     await this.ensureSchema();

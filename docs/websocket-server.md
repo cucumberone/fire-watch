@@ -87,6 +87,7 @@ a liveness answer, not a request.
 | `resync` | `{"op":"resync"}` | re-send the open-alert snapshot on the existing subscription (§3.3) |
 | `closed` | `{"op":"closed","limit":500,"sinceMs":…}` | retired records, 7-day default window, newest closure first (§3.5) — no longer used by the UI |
 | `history` | `{"op":"history","range":"24h","limit":50,"key":"<32-hex>"}` | per-delivery audit rows from PostgreSQL `history_events` (§3.6) |
+| `report` | `{"op":"report","range":"24h"}` / `{"op":"report","sinceMs":…,"untilMs":…}` | aggregated report over `history_events` for the chosen window; same date-range contract as `history` ([configuration.md](configuration.md) §13.4) |
 | `allEvents` | `{"op":"allEvents","range":"24h","limit":1000,"before":ms}` | records in a time window from `idx:event:all` (§3.7) |
 | `columns` / `setColumns` | `{"op":"columns"}` / `{"op":"setColumns","columns":{…},"by":…}` | read / replace the global data-to-columns map (`configuration.columns`), broadcast on write ([configuration.md](configuration.md) §8) |
 | `severityColors` / `setSeverityColors` | `{"op":"severityColors"}` / `{"op":"setSeverityColors","colors":{…},"by":…}` | read / replace the global palette (`configuration.severity_colors`), broadcast on write ([configuration.md](configuration.md) §11.1) |

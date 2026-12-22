@@ -655,6 +655,69 @@ wss.on('connection', async (ws) => {
       return;
     }
 
+    // ---- op: report — aggregate over the mock history log for the same range.
+    if (frameIn.op === 'report') {
+      const RANGE_MS = { '15m': 900e3, '1h': 3600e3, '6h': 6 * 3600e3,
+                         '24h': 24 * 3600e3, '7d': 7 * 86400e3,
+                         '30d': 30 * 86400e3, '365d': 365 * 86400e3 };
+      const custom = Number.isFinite(frameIn.sinceMs) && Number.isFinite(frameIn.untilMs);
+      const range = custom ? 'custom' : (RANGE_MS[frameIn.range] ? frameIn.range : '24h');
+      const now = Date.now();
+      const since = custom ? Math.max(0, frameIn.sinceMs) : now - RANGE_MS[range];
+      const until = custom ? Math.min(now, frameIn.untilMs) : now;
+      const inWindow = [...mockEventLog.values()].filter((e) => {
+        const ts = e.brokerTs ?? 0;
+        return ts >= since && ts <= until;
+      });
+      const group = (fn) => {
+        const m = new Map();
+        for (const e of inWindow) {
+          const k = fn(e);
+          if (k == null) continue;
+          m.set(k, (m.get(k) ?? 0) + 1);
+        }
+        return [...m.entries()].sort((a, b) => b[1] - a[1]);
+      };
+      const sev = group((e) => `${e.severity}|${e.displaySeverity ?? e.severity}`);
+      const conds = new Map();
+      for (const e of inWindow) {
+        const cur = conds.get(e.key) || {
+          key: e.key, source: e.source, type: e.type,
+          summary: e.payload?.msg ?? '', count: 0, firstTs: Infinity, lastTs: -Infinity,
+        };
+        cur.count += 1;
+        if ((e.brokerTs ?? 0) < cur.firstTs) cur.firstTs = e.brokerTs;
+        if ((e.brokerTs ?? 0) > cur.lastTs) cur.lastTs = e.brokerTs;
+        conds.set(e.key, cur);
+      }
+      const top = [...conds.values()].sort((a, b) => b.count - a.count).slice(0, 50);
+      ws.send(JSON.stringify({
+        op: 'report',
+        report: {
+          total: inWindow.length,
+          conditions: conds.size,
+          devices: new Set(inWindow.map((e) => e.source)).size,
+          eventKeys: new Set(inWindow.map((e) => e.type)).size,
+          firstTs: inWindow.length ? Math.min(...inWindow.map((e) => e.brokerTs ?? 0)) : null,
+          lastTs: inWindow.length ? Math.max(...inWindow.map((e) => e.brokerTs ?? 0)) : null,
+          bySeverity: sev.map(([k, count]) => {
+            const [severity, displaySeverity] = k.split('|');
+            return { severity, displaySeverity, count };
+          }),
+          byDevice: group((e) => String(e.source ?? '')).slice(0, 20)
+            .map(([source, count]) => ({ source, count })),
+          byEventKey: group((e) => String(e.type ?? '')).slice(0, 20)
+            .map(([type, count]) => ({ type, count })),
+          topConditions: top,
+        },
+        range,
+        customRange: custom,
+        sinceMs: since,
+        untilMs: until,
+      }));
+      return;
+    }
+
     // ---- op: columns / setColumns — the global data-to-columns configuration.
     //
     // Held in a module-level map so a change survives a reconnect in the harness,

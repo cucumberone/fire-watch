@@ -504,6 +504,20 @@ The defaults (`enabled=true`, `maxPerWindow=100`, `windowMs=1000`,
 `recordTtlMs=3600000`) match the old ingress environment variables. The setting is
 broadcast on `fw:ch:alerts` after a durable write.
 
+## 13.4 Reporting
+
+The left rail also has a top-level **Reporting** entry. It queries PostgreSQL
+`history_events` through the gateway's `op: report` and aggregates every delivery in
+the chosen window: total deliveries, distinct conditions/devices/event keys, deliveries
+by severity, top devices, top event keys, and the busiest conditions with first/last
+timestamps. The date picker uses the same preset/custom range contract as History
+(`range`, or explicit `sinceMs`/`untilMs`), so one picker behaviour applies to both.
+
+```json
+{"op":"report","range":"24h"}
+{"op":"report","sinceMs":1796000000000,"untilMs":1796086400000}
+```
+
 ## 14. Storage schema
 
 All seven configuration pages live in the PostgreSQL `configuration` schema:

@@ -44,6 +44,7 @@ import {
   closeFrame,
   deletedFrame,
 } from './ack.js';
+import { validateReportQuery, reportFrame } from './report.js';
 import {
   validateJournalAppend,
   validateJournalQuery,
@@ -285,6 +286,11 @@ wss.on('connection', (ws, req) => {
 
     if (frame.op === 'history') {
       await handleHistoryQuery(conn, frame, send);
+      return;
+    }
+
+    if (frame.op === 'report') {
+      await handleReportQuery(conn, frame, send);
       return;
     }
 
@@ -1553,6 +1559,36 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
     sinceMs: verdict.sinceMs,
     untilMs: verdict.untilMs,
   }));
+}
+
+/**
+ * `{"op":"report","range":"24h"}` — aggregated report from the history database.
+ *
+ * Same date-range contract as `op: history`: presets plus explicit
+ * `sinceMs`/`untilMs` from the picker. The aggregate is computed in PostgreSQL
+ * from `history_events`, so the report describes every delivery in the window
+ * rather than only a fetched page of History rows.
+ */
+async function handleReportQuery(conn, frame, send) {
+  const verdict = validateReportQuery(frame);
+  if (!verdict.ok) {
+    send(JSON.stringify({ op: 'error', code: verdict.code, message: verdict.message }));
+    return;
+  }
+
+  let report;
+  try {
+    report = await historyDb.readReport({
+      sinceMs: verdict.sinceMs,
+      untilMs: verdict.untilMs,
+    });
+  } catch (err) {
+    log.warn('report read failed', { err: String(err) });
+    send(JSON.stringify({ op: 'error', code: 'report_failed', message: 'could not build the report' }));
+    return;
+  }
+
+  send(reportFrame(report, verdict));
 }
 
 /**

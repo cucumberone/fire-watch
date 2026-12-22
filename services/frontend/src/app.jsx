@@ -189,8 +189,11 @@ const HISTORY_DEFAULT_W = [96, 172, 380, 160, 220, 240];
  * gateway's maximum of 1000 rows is a scroll marathon that also drags a thousand
  * hashes out of Valkey per query.
  */
-const HISTORY_PAGE_SIZES = [50, 100, 200];
+const HISTORY_PAGE_SIZES = [50, 100, 200, 500, 1000];
 const HISTORY_PAGE_DEFAULT = 50;
+const HISTORY_SEVERITY_OPTIONS = [
+  'FATAL', 'CRITICAL', 'MAJOR', 'MINOR', 'WARNING', 'HARMLESS', 'CLEAR', 'CLOSED', 'DELETED',
+];
 
 /**
  * Default widths, in px, for every real column.
@@ -2056,7 +2059,7 @@ function useSocket(config) {
    * describe the SAME set the table shows; filtering a page client-side would let
    * the badge say 3 while the table held 3 of 40.
    */
-  const loadHistory = useCallback((range, { key = null, limit = null, sinceMs = null, untilMs = null } = {}) => {
+  const loadHistory = useCallback((range, { key = null, limit = null, sinceMs = null, untilMs = null, severity = null } = {}) => {
     const ws = wsRef.current;
     const nextRange = range || '24h';
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -2085,6 +2088,7 @@ function useSocket(config) {
       frame.range = nextRange;
     }
     if (key) frame.key = key;
+    if (severity) frame.severity = severity;
     ws.send(JSON.stringify(frame));
   }, []);
 
@@ -4408,13 +4412,10 @@ function App() {
   const historyCustomValid = isValidHistoryRange(historySinceMs, historyUntilMs);
 
   const historyRows = useMemo(
-    () => filterEvents(history.events, historyFilter, historySeverity),
-    [history.events, historyFilter, historySeverity],
+    () => filterEvents(history.events, historyFilter, ''),
+    [history.events, historyFilter],
   );
-  const historySeverityOptions = useMemo(
-    () => eventSeverities(history.events),
-    [history.events],
-  );
+  const historySeverityOptions = HISTORY_SEVERITY_OPTIONS;
 
   // Same contract for All Events: re-fetch on an explicit range change or refresh.
   //
@@ -4489,14 +4490,15 @@ function App() {
     if (status !== 'connected') return;
     // `tabNonce` for the same reason as All events: a click on the tab that is
     // already showing must re-read, and the rest of the signature cannot change.
-    const sig = `${status}|${history.customRange ? `${history.sinceMs}|${history.untilMs}` : history.range}|${history.limit}|${tabNonce}`;
+    const sig = `${status}|${history.customRange ? `${history.sinceMs}|${history.untilMs}` : history.range}|${history.limit}|${historySeverity}|${tabNonce}`;
     if (historyReqRef.current === sig) return;
     historyReqRef.current = sig;
     loadHistory(history.range, {
       limit: history.limit,
+      severity: historySeverity || undefined,
       ...(history.customRange ? { sinceMs: history.sinceMs, untilMs: history.untilMs } : {}),
     });
-  }, [tab, tabNonce, status, history.range, history.customRange, history.sinceMs, history.untilMs, history.limit, loadHistory]);
+  }, [tab, tabNonce, status, history.range, history.customRange, history.sinceMs, history.untilMs, history.limit, historySeverity, loadHistory]);
 
   const reportReqRef = useRef(null);
   useEffect(() => {
@@ -5659,6 +5661,7 @@ function App() {
                   : <RefreshIcon />}
                 onClick={() => loadHistory(history.range, {
                   limit: history.limit,
+                  severity: historySeverity || undefined,
                   ...(history.customRange ? { sinceMs: history.sinceMs, untilMs: history.untilMs } : {}),
                 })}
                 disabled={history.loading}

@@ -369,3 +369,14 @@ test('a close of a record with no payload still produces a usable one', () => {
   assert.equal(evt.payload.EVT_EventKey, 't', 'type is the fallback source');
   assert.equal(evt.payload.msg, 's');
 });
+
+test('history accepts a server-side severity filter and rejects a bad one', () => {
+  const v = validateHistoryQuery({ op: 'history', severity: ' CRITICAL ', limit: 200 }, { now: 100000 });
+  assert.equal(v.ok, true);
+  assert.equal(v.severity, 'CRITICAL');
+  assert.equal(v.limit, 200);
+  assert.equal(validateHistoryQuery({ op: 'history', severity: 'CRITICAL' }).severity, 'CRITICAL');
+  assert.equal(validateHistoryQuery({ op: 'history', severity: '' }).severity, null);
+  assert.equal(validateHistoryQuery({ op: 'history', severity: 42 }).code, 'bad_severity');
+  assert.equal(validateHistoryQuery({ op: 'history', severity: 'x'.repeat(65) }).code, 'bad_severity');
+});

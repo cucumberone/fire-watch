@@ -495,6 +495,18 @@ export function validateHistoryQuery(frame, { maxLimit = MAX_HISTORY_LIMIT, now 
     limit = Math.max(1, Math.min(maxLimit, Math.floor(frame.limit)));
   }
 
+  // Optional severity filter, applied server-side so a page is filled from the
+  // whole window rather than from the newest N rows (which can all be CLEAR
+  // after a storm, hiding every CRITICAL/MAJOR older in the same window).
+  let severity = null;
+  if (frame.severity !== undefined && frame.severity !== null && frame.severity !== '') {
+    if (typeof frame.severity !== 'string' || frame.severity.trim() === ''
+        || frame.severity.trim().length > 64) {
+      return { ok: false, code: 'bad_severity', message: 'severity must be a short non-empty string' };
+    }
+    severity = frame.severity.trim();
+  }
+
   // `key` is a record key (32 hex). Anything else is rejected rather than ignored:
   // silently returning the unfiltered window would show an operator rows that do
   // not belong to the incident they asked about.
@@ -512,6 +524,7 @@ export function validateHistoryQuery(frame, { maxLimit = MAX_HISTORY_LIMIT, now 
     customRange,
     limit,
     key,
+    severity,
     sinceMs: customRange ? sinceMs : now - HISTORY_RANGES[range],
     untilMs: customRange ? untilMs : now,
   };

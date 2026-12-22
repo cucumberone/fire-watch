@@ -185,8 +185,8 @@ The gateway's ranges include `365d`; the retention setting controls how far back
 | **Key** | the condition it belongs to (`Key` carries the producer message id as a tooltip) |
 
 The pane also has a Window picker (`15m`/`1h`/`6h`/`24h`/`7d`/`30d`/`365d` or **custom
-range…**), a Severity filter, a Show page-size picker (50/100/200) and a Refresh
-button. The custom range opens From/To MUI date-time pickers and sends explicit
+range…**), a Severity filter (sent server-side so a page is filled from the whole
+window), a Show page-size picker (50/100/200/500/1000) and a Refresh button. The custom range opens From/To MUI date-time pickers and sends explicit
 `sinceMs`/`untilMs` to the gateway. Right-clicking a row opens the inspector
 (Information and Journal); there is no selection or bulk action.
 
@@ -254,6 +254,7 @@ query. `total` still reports the whole window, so the notice can say
 | `range` | `24h` | `15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `365d`. Anything else falls back to `24h` rather than erroring |
 | `limit` | 1000 | clamped; a full page sets `truncated` |
 | `key` | — | one condition's deliveries. A malformed key is **rejected**, not ignored |
+| `severity` | — | optional display-severity filter, applied in PostgreSQL before the page limit |
 
 ```json
 {"op":"history","events":[ … ],"total":128,"range":"24h","truncated":false,"sinceMs":…}

@@ -68,13 +68,17 @@ export class HistoryDb {
     this.schemaReady = true;
   }
 
-  async readHistory({ sinceMs = 0, untilMs = Date.now(), limit = 500, key = null } = {}) {
+  async readHistory({ sinceMs = 0, untilMs = Date.now(), limit = 500, key = null, severity = null } = {}) {
     await this.ensureSchema();
     const where = ['broker_ts >= $1', 'broker_ts <= $2'];
     const params = [Math.max(0, sinceMs), untilMs];
     if (key) {
       params.push(key);
       where.push(`key = $${params.length}`);
+    }
+    if (severity) {
+      params.push(severity);
+      where.push(`COALESCE(NULLIF(display_severity, ''), severity) = $${params.length}`);
     }
     const whereSql = where.join(' AND ');
     const countRes = await this.pool.query(

@@ -1502,10 +1502,10 @@ test('the query-backed tab effects key on the nonce', () => {
   // which is exactly how the pane kept stale rows.
   assert.match(appSrc, /const sig = `\$\{status\}\|\$\{allEvents\.range\}\|\$\{tabNonce\}`/,
     'the All events signature must include tabNonce');
-  assert.match(appSrc, /const sig = `\$\{status\}\|\$\{history\.customRange \? `\$\{history\.sinceMs\}\|\$\{history\.untilMs\}` : history\.range\}\|\$\{history\.limit\}\|\$\{tabNonce\}`/,
-    'the History signature must include tabNonce and the custom range');
+  assert.match(appSrc, /const sig = `\$\{status\}\|\$\{history\.customRange \? `\$\{history\.sinceMs\}\|\$\{history\.untilMs\}` : history\.range\}\|\$\{history\.limit\}\|\$\{historySeverity\}\|\$\{tabNonce\}`/,
+    'the History signature must include tabNonce, severity and the custom range');
   assert.match(appSrc, /\}, \[tab, tabNonce, status, allEvents\.range, loadAllEvents\]\);/);
-  assert.match(appSrc, /\}, \[tab, tabNonce, status, history\.range, history\.customRange, history\.sinceMs, history\.untilMs, history\.limit, loadHistory\]\);/);
+  assert.match(appSrc, /\}, \[tab, tabNonce, status, history\.range, history\.customRange, history\.sinceMs, history\.untilMs, history\.limit, historySeverity, loadHistory\]\);/);
 });
 
 test('changing the window does not fetch on its own', () => {
@@ -2045,4 +2045,12 @@ test('Event Storm configuration is a shared configuration page', () => {
   assert.match(appSrc, /ws\.send\(JSON\.stringify\(\{ op: 'stormConfig' \}\)\)/);
   assert.match(appSrc, /op: 'setStormConfig'/);
   assert.match(appSrc, /\{area === 'storm-config' \?/);
+});
+
+test('History severity filter is sent server-side and page size supports the full window', () => {
+  assert.match(appSrc, /const HISTORY_PAGE_SIZES = \[50, 100, 200, 500, 1000\]/);
+  assert.match(appSrc, /severity: historySeverity \|\| undefined/);
+  assert.match(appSrc, /history\.[0-9a-zA-Z]+ \? .*\|\$\{history\.limit\}\|\$\{historySeverity\}\|\$\{tabNonce\}/);
+  assert.match(appSrc, /if \(severity\) frame\.severity = severity;/);
+  assert.match(appSrc, /filterEvents\(history\.events, historyFilter, ''\)/);
 });

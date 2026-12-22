@@ -1536,6 +1536,7 @@ async function handleHistoryQuery(conn, frame, send) {  const verdict = validate
       untilMs: verdict.untilMs,
       limit: verdict.limit,
       key: verdict.key,
+      severity: verdict.severity,
     });
     rows = res.rows;
     total = res.total;

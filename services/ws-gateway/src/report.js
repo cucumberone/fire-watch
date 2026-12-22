@@ -24,8 +24,8 @@ const VOLUME_BUCKET_CANDIDATES_MS = [
   7 * 24 * 60 * 60 * 1000,
 ];
 
-/** Pick a readable bucket size so the volume chart has at most ~90 points. */
-export function selectVolumeBucketMs(sinceMs, untilMs, maxPoints = 90) {
+/** Pick a readable bucket size so the volume chart has at most ~300 points. */
+export function selectVolumeBucketMs(sinceMs, untilMs, maxPoints = 300) {
   const span = Math.max(0, Number(untilMs) - Number(sinceMs));
   if (span <= 0) return VOLUME_BUCKET_CANDIDATES_MS[0];
   for (const bucket of VOLUME_BUCKET_CANDIDATES_MS) {

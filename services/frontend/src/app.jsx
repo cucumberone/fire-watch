@@ -3605,7 +3605,7 @@ function formatBucketLabel(ts, bucketMs) {
 }
 
 /** Simple SVG ingress-volume histogram over the report window. */
-function IngressVolumeChart({ volume, bucketMs }) {
+function IngressVolumeChart({ volume, bucketMs, sinceMs, untilMs }) {
   const points = Array.isArray(volume) ? volume : [];
   if (points.length === 0) {
     return (
@@ -3623,10 +3623,26 @@ function IngressVolumeChart({ volume, bucketMs }) {
   const plotW = width - left - right;
   const plotH = height - top - bottom;
   const max = Math.max(1, ...points.map((p) => Number(p.count) || 0));
-  const step = plotW / points.length;
-  const barW = Math.max(1, Math.min(18, step * 0.72));
-  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
+  const windowSpan = Number(untilMs) - Number(sinceMs);
+  const hasTimeWindow = Number.isFinite(sinceMs) && Number.isFinite(untilMs) && windowSpan > 0;
+  const bucket = Number.isFinite(bucketMs) && bucketMs > 0
+    ? bucketMs
+    : (hasTimeWindow ? windowSpan / Math.max(1, points.length) : 0);
+  const barSlot = hasTimeWindow && bucket > 0
+    ? (bucket / windowSpan) * plotW
+    : plotW / points.length;
+  const barW = Math.max(1, Math.min(18, barSlot * 0.72));
   const yTicks = [0, Math.round(max / 2), max];
+  const axisTicks = hasTimeWindow
+    ? Array.from({ length: 6 }, (_, i) => {
+      const t = Number(sinceMs) + (windowSpan * i) / 5;
+      return {
+        t,
+        x: left + (plotW * i) / 5,
+        label: formatBucketLabel(t, bucket || windowSpan / 6),
+      };
+    })
+    : [];
   return (
     <Box sx={{ maxWidth: 960, mb: 2 }}>
       <Typography variant="h3" sx={{ mb: 0.75 }}>Ingress volume over time</Typography>
@@ -3650,10 +3666,18 @@ function IngressVolumeChart({ volume, bucketMs }) {
               </g>
             );
           })}
+          {axisTicks.map((tick, i) => (
+            <text key={`axis-${i}`} x={tick.x} y={height - 18} textAnchor="middle" fontSize="10"
+                  fill="currentColor" fillOpacity="0.65">
+              {tick.label.slice(-5)}
+            </text>
+          ))}
           {points.map((point, i) => {
             const count = Number(point.count) || 0;
             const h = (count / max) * plotH;
-            const x = left + i * step + (step - barW) / 2;
+            const x = hasTimeWindow
+              ? left + Math.max(0, Math.min(plotW - barW, ((Number(point.ts) - Number(sinceMs)) / windowSpan) * plotW))
+              : left + i * (plotW / points.length) + ((plotW / points.length) - barW) / 2;
             const y = top + plotH - h;
             return (
               <g key={`vol-${point.ts}-${i}`}>
@@ -3661,12 +3685,6 @@ function IngressVolumeChart({ volume, bucketMs }) {
                       fill="var(--accent, #2563eb)" fillOpacity="0.82">
                   <title>{`${formatBucketLabel(point.ts, bucketMs)}: ${count} events`}</title>
                 </rect>
-                {i % labelEvery === 0 ? (
-                  <text x={x + barW / 2} y={height - 18} textAnchor="middle" fontSize="10"
-                        fill="currentColor" fillOpacity="0.65">
-                    {formatBucketLabel(point.ts, bucketMs).slice(-5)}
-                  </text>
-                ) : null}
               </g>
             );
           })}
@@ -3849,7 +3867,7 @@ function ReportingPanel({
             ) : null}
           </Box>
 
-          <IngressVolumeChart volume={report.volume} bucketMs={report.volumeBucketMs} />
+          <IngressVolumeChart volume={report.volume} bucketMs={report.volumeBucketMs} sinceMs={sinceMs} untilMs={untilMs} />
 
           <Typography variant="h3" sx={{ mb: 0.75 }}>By severity</Typography>
           <table className="cfgtbl" style={{ marginBottom: '1.5rem' }}>

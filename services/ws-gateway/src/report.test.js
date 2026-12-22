@@ -43,7 +43,7 @@ test('reportFrame carries the aggregate and the exact window', () => {
 
 test('volume buckets keep the chart bounded and readable', () => {
   assert.equal(selectVolumeBucketMs(0, 60 * 60 * 1000), 60 * 1000);
-  assert.equal(selectVolumeBucketMs(0, 24 * 60 * 60 * 1000), 30 * 60 * 1000);
-  assert.equal(selectVolumeBucketMs(0, 7 * 24 * 60 * 60 * 1000), 3 * 60 * 60 * 1000);
+  assert.equal(selectVolumeBucketMs(0, 24 * 60 * 60 * 1000), 5 * 60 * 1000);
+  assert.equal(selectVolumeBucketMs(0, 7 * 24 * 60 * 60 * 1000), 60 * 60 * 1000);
   assert.equal(selectVolumeBucketMs(0, 365 * 24 * 60 * 60 * 1000), 7 * 24 * 60 * 60 * 1000);
 });

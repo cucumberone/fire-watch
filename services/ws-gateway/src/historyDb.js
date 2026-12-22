@@ -158,7 +158,7 @@ export class HistoryDb {
       ),
       bucket
         ? this.pool.query(
-          `SELECT (($1::bigint / $3::bigint) * $3::bigint)::bigint AS bucket_ts,
+          `SELECT ((broker_ts / $3::bigint) * $3::bigint)::bigint AS bucket_ts,
                   count(*)::int AS count
              FROM history_events
             WHERE broker_ts >= $1::bigint AND broker_ts <= $2::bigint

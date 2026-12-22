@@ -4293,16 +4293,10 @@ function App() {
     themePreference, darkMode, rowColor, setTheme, setRowColor, operatorName, setOperatorName,
     hiddenColumns, setHiddenColumns,
   } = usePreferences();
-  // A 5-second clock so the Event Storm breach indicator can expire ten minutes
-  // after the last detected breach without waiting for a new frame.
-  const [stormClock, setStormClock] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setStormClock(Date.now()), 5000);
-    return () => clearInterval(id);
-  }, []);
-  const stormActive = (stormCount ?? storm.events.length) > 0
-    && stormLatest > 0
-    && (stormClock - stormLatest) < 10 * 60 * 1000;
+  // Blink for as long as a breach record exists: dismissed breaches disappear from
+  // storm.events/stormCount immediately, and an undismissed record stops blinking
+  // only when its TTL expires and the gateway's stormSummary drops the count to 0.
+  const stormActive = (stormCount ?? storm.events.length) > 0;
 
   // Which tab is showing. Persisted as a workspace preference, in the same spirit
   // as the theme: reopening the app should land where the operator left off.

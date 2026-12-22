@@ -2027,6 +2027,11 @@ test('the flame mark is also the favicon', () => {
   assert.match(buildSrc, /linearGradient id="fwFlameGrad"/);
 });
 
+test('Event Storm keeps blinking while any breach exists, not only for 10 minutes', () => {
+  assert.match(appSrc, /const stormActive = \(stormCount \?\? storm\.events\.length\) > 0;/);
+  assert.doesNotMatch(appSrc, /stormClock - stormLatest/);
+});
+
 test('the header shows the flame mark next to Fire Watch', () => {
   assert.match(appSrc, /function FireWatchLogo\(\)/);
   assert.match(appSrc, /<FireWatchLogo \/>/);

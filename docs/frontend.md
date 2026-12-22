@@ -1262,13 +1262,12 @@ entry and on re-click.
 The badge and the row list are pushed by the gateway (`op: stormSummary`, polled
 every `FW_STORM_PROBE_MS`, carrying the bounded breach snapshot as well as the count,
 plus `hello.stormCount`/`hello.stormLatest`), so an open Event Storm tab updates
-without a refresh or re-entering the tab. While a breach exists and the newest `lastBreachAt` is
-less than 10 minutes old, the **Event Storm** tab label is red and blinks
-(`.storm-alert`, checked on a 5 s clock so it stops on its own when the breach ages
-past 10 minutes); dismissing all breaches stops it immediately. This is the
-"smoking gun" for whether a storm is still ongoing: `Last breach` is the newest
-shed for that pair, `Shed` accumulates the shed events and `Peak` is the highest
-counter observed.
+without a refresh or re-entering the tab. While any breach record exists, the
+**Event Storm** tab label is red and blinks (`.storm-alert`); dismissing all
+breaches stops it immediately, and an undismissed breach stops it when its record
+TTL expires (default 1 h). This is the "smoking gun" for whether a storm is still
+ongoing: `Last breach` is the newest shed for that pair, `Shed` accumulates the
+shed events and `Peak` is the highest counter observed.
 
 Each row has a **Dismiss** button (also in the right-click menu, danger styled)
 sending `op: dismissStorm` with `{hash}`; the gateway deletes `storm:rec:<hash>`
